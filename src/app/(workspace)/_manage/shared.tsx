@@ -1,0 +1,153 @@
+import { useEffect, useState, useRef, useCallback } from "react";
+import { scheduleCancellable } from "@/lib/request-lifecycle";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Field, FieldLabel } from "@/components/ui/field";
+import { isBillingRequired, notifyPausedWrite } from "../_billing/refresh";
+import { problem } from "./model";
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status?: number,
+  ) {
+    super(message);
+  }
+}
+export async function api<T = unknown>(
+  url: string,
+  method = "GET",
+  data?: object,
+  signal?: AbortSignal,
+): Promise<T> {
+  const multipart = data instanceof FormData;
+  const response = await fetch(url, {
+    method,
+    signal,
+    cache: "no-store",
+    headers: data && !multipart ? { "Content-Type": "application/json" } : undefined,
+    body: multipart ? data : data ? JSON.stringify(data) : undefined,
+  });
+  const body = await response.json().catch(() => null);
+  const isSecretConnectionSave =
+    url === "/api/meta/connections" &&
+    method === "POST" &&
+    !(
+      typeof data === "object" &&
+      data !== null &&
+      "mode" in data &&
+      data.mode === "csv_only" &&
+      !("access_token" in data)
+    );
+  if (!response.ok || !body)
+    throw new ApiError(
+      problem(response.status, body?.error, isSecretConnectionSave, {
+        canManage: isBillingRequired(response.status, body?.error) && method !== "GET"
+          && notifyPausedWrite(url, multipart ? data.get("workspace_id") : data && "workspace_id" in data ? data.workspace_id : undefined),
+        retryAfter: response.headers.get("Retry-After"),
+      }),
+      response.status,
+    );
+  return body;
+}
+function message(error: unknown) {
+  return error instanceof ApiError
+    ? error.message
+    : "Could not complete the request. Check your connection and try again.";
+}
+
+function read<T>(url: string, signal: AbortSignal) {
+  return api<T>(url, "GET", undefined, signal);
+}
+export function useResource<T>(url: string, load: (url: string, signal: AbortSignal) => Promise<T> = read) {
+  const [version, setVersion] = useState(0);
+  const [state, set] = useState<{ url: string; data?: T; error?: string }>();
+  const reload = useCallback(() => setVersion((n) => n + 1), []);
+  useEffect(() => {
+    return scheduleCancellable((signal) => load(url, signal), {
+      onSuccess: (data) => set({ url, data }),
+      onError: (e) => set({ url, error: message(e) }),
+    });
+  }, [url, version, load]);
+  const current = state?.url === url ? state : null;
+  return {
+    data: current?.data,
+    error: current?.error,
+    reload,
+    notice: current?.error ? (
+      <p role="alert">
+        {current.error}{" "}
+        <Button variant="outline" onClick={reload}>
+          Retry
+        </Button>
+      </p>
+    ) : !current ? (
+      <p role="status">Loading…</p>
+    ) : null,
+  };
+}
+
+export function useAction() {
+  const lock = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<React.ReactNode>(null);
+  async function run(work: () => Promise<string | void>, progress = "Saving…") {
+    if (lock.current) return;
+    lock.current = true;
+    setBusy(true);
+    setNotice(<p role="status">{progress}</p>);
+    try {
+      const result = await work();
+      setNotice(
+        result ? (
+          <p role="status" className="text-sm text-primary">
+            {result}
+          </p>
+        ) : null,
+      );
+    } catch (e) {
+      setNotice(
+        <p role="alert" className="text-sm text-destructive">
+          {message(e)}
+        </p>,
+      );
+    } finally {
+      setBusy(false);
+      lock.current = false;
+    }
+  }
+  return { busy, run, notice, clear: () => setNotice(null) };
+}
+
+export function Panel({
+  title,
+  hint,
+  children,
+}: {
+  title: string;
+  hint?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="flex min-w-0 flex-col gap-4 rounded-xl border bg-card p-4 sm:p-6">
+      <header>
+        <h2 className="font-semibold">{title}</h2>
+        {hint && <p className="mt-1 text-sm text-muted-foreground">{hint}</p>}
+      </header>
+      {children}
+    </section>
+  );
+}
+export function Control({ label, children, ...props }: React.ComponentProps<"input"> & { label: string }) {
+  return (
+    <Field>
+      <FieldLabel className="flex w-full flex-col items-start">
+        {label}
+        {children ?? <Input {...props} />}
+      </FieldLabel>
+    </Field>
+  );
+}
+export const selectClass = "h-9 w-full min-w-0 rounded-lg border bg-background px-2 text-sm";
+export const grid = "grid gap-4 sm:grid-cols-2 lg:grid-cols-3";
+export const row = "flex flex-wrap items-center justify-between gap-3 border-t py-3 text-sm";

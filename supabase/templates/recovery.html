@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <title>Reset your password</title>
+  </head>
+  <body style="margin:0;padding:0;background-color:#f9efe3;">
+    <div style="display:none;max-height:0;overflow:hidden;">Choose a new password for your Vayu account.</div>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f9efe3;">
+      <tr>
+        <td align="center" style="padding:32px 16px;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:520px;">
+            <tr>
+              <td style="padding:0 4px 20px;font-family:Arial,Helvetica,sans-serif;font-size:22px;line-height:28px;font-weight:bold;color:#b93214;">Vayu</td>
+            </tr>
+            <tr>
+              <td style="padding:32px 28px;background-color:#ffffff;border:1px solid #e5d6c5;border-radius:12px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:24px;color:#1a1715;">
+                <h1 style="margin:0 0 16px;font-size:24px;line-height:32px;font-weight:bold;color:#1a1715;">Reset your password</h1>
+                <p style="margin:0 0 24px;">We received a request to reset the password for <strong>{{ .Email }}</strong>.</p>
+                <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 24px;">
+                  <tr>
+                    <td style="background-color:#b93214;border-radius:8px;">
+                      <a href="{{ .SiteURL }}/auth/reset-password#token_hash={{ .TokenHash }}&amp;type=recovery&amp;next={{ .RedirectTo }}" style="display:inline-block;padding:14px 24px;font-size:16px;line-height:20px;font-weight:bold;color:#ffffff;text-decoration:none;">Choose a new password</a>
+                    </td>
+                  </tr>
+                </table>
+                <p style="margin:0 0 24px;">The link expires in 1 hour and works once.</p>
+                <p style="margin:0 0 8px;font-size:14px;line-height:20px;color:#6b5e54;">If the button doesn’t work, copy this link into your browser:</p>
+                <p style="margin:0 0 24px;font-size:14px;line-height:20px;word-break:break-all;"><a href="{{ .SiteURL }}/auth/reset-password#token_hash={{ .TokenHash }}&amp;type=recovery&amp;next={{ .RedirectTo }}" style="color:#b93214;">{{ .SiteURL }}/auth/reset-password#token_hash={{ .TokenHash }}&amp;type=recovery&amp;next={{ .RedirectTo | urlquery }}</a></p>
+                <p style="margin:0;">If you didn’t ask for this, you can ignore this email. Your password stays the same.</p>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:20px 4px 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:20px;color:#6b5e54;">Sent by Vayu about your account. Replies to this address aren’t read.</td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>

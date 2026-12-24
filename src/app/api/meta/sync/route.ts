@@ -1,0 +1,138 @@
+import { after, NextResponse, type NextRequest } from "next/server";
+import { z } from "zod";
+import { apiError, findManageableConnection, readJson, requireUser } from "@/lib/api/http";
+import { requireActiveBilling } from "@/lib/billing/guard";
+import { reconcileStaleSyncs } from "@/lib/meta/bookkeeping";
+import { CSV_ONLY_MESSAGE } from "@/lib/meta/connection-mode";
+import { evaluateManualSync, manualSyncClaimCutoffs } from "@/lib/meta/sync-guards";
+import { runMetaSync } from "@/lib/meta/sync-service";
+import { captureServerException, reportServerError } from "@/lib/monitoring/posthog-server";
+import { createAdminClient } from "@/lib/supabase/admin";
+
+/**
+ * POST /api/meta/sync (Owner/Admin): "Sync now".
+ * Body: { connection_id, workspace_id? } (with workspace_id, a connection of
+ * another workspace is a 404, even one the caller also manages)
+ * A CSV-only account (no token) is a 422 with reason `csv_only`.
+ *
+ * Claims the connection with one conditional UPDATE (5-minute cooldown on
+ * last_manual_sync_at, Meta backoff via next_sync_allowed_at, no overlapping
+ * run), so two clicks can never start two syncs. Responds 202 and, after the
+ * response, runs the attribution-window Insights sync first (saved and
+ * broadcast as `metrics_updated` on `workspace:<id>` as soon as it is done),
+ * then incremental ad-metadata hydration, which never undoes the Insights if
+ * Meta throttles it. Progress is in sync_runs.
+ *
+ * Before claiming, syncs abandoned past the lease window (after() killed by a
+ * timeout or restart) are resolved: their runs become `failed` and a stuck
+ * `syncing` connection becomes `error`, so nothing stays "running" forever.
+ */
+
+export const maxDuration = 300;
+
+const bodySchema = z.object({
+  connection_id: z.coerce.number().int().positive(),
+  workspace_id: z.coerce.number().int().positive().optional(),
+});
+
+export async function POST(request: NextRequest) {
+  const auth = await requireUser();
+  if (auth.kind === "error") return auth.response;
+  const body = await readJson(request, bodySchema);
+  if (body.kind === "error") return body.response;
+
+  // Authorisation through RLS (owner/admin only); the claim itself uses the
+  // admin client because `authenticated` can't write sync state columns.
+  const found = await findManageableConnection(auth.supabase, body.data.connection_id, body.data.workspace_id);
+  if (found.kind === "error") return found.response;
+  const paused = await requireActiveBilling({ supabase: auth.supabase, workspaceId: found.connection.workspace_id });
+  if (paused !== null) return paused;
+  // Before the admin client or any provider call, so nothing changes.
+  if (found.connection.mode === "csv_only") return apiError("unprocessable", CSV_ONLY_MESSAGE, { reason: "csv_only" });
+  const connectionId = found.connection.id;
+
+  const now = new Date();
+  const { cooldownCutoff, staleCutoff, nowIso } = manualSyncClaimCutoffs(now);
+  const admin = createAdminClient();
+  try {
+    await reconcileStaleSyncs({ db: admin, connectionId, now });
+  } catch (error) {
+    reportServerError(error, { code: "sync_bookkeeping_failed", route: "/api/meta/sync", routeType: "route" });
+    return apiError("server_error", "Could not check earlier syncs.");
+  }
+  const { data: claimed, error: claimError } = await admin
+    .from("meta_connections")
+    .update({ status: "syncing", last_manual_sync_at: nowIso })
+    .eq("id", connectionId)
+    .or(
+      `and(or(last_manual_sync_at.is.null,last_manual_sync_at.lte."${cooldownCutoff}"),` +
+        `or(next_sync_allowed_at.is.null,next_sync_allowed_at.lte."${nowIso}"),` +
+        `or(status.neq.syncing,updated_at.lte."${staleCutoff}"))`,
+    )
+    .select("id, workspace_id");
+  if (claimError) return apiError("server_error", "Could not start the sync.");
+
+  if (claimed.length === 0) {
+    const { data: state } = await admin
+      .from("meta_connections")
+      .select("status, last_manual_sync_at, next_sync_allowed_at, updated_at")
+      .eq("id", connectionId)
+      .single();
+    if (state === null) return apiError("not_found", "Connection not found.");
+    const decision = evaluateManualSync({
+      now,
+      state: {
+        status: state.status,
+        lastManualSyncAt: state.last_manual_sync_at ? new Date(state.last_manual_sync_at) : null,
+        nextSyncAllowedAt: state.next_sync_allowed_at ? new Date(state.next_sync_allowed_at) : null,
+        updatedAt: new Date(state.updated_at),
+      },
+    });
+    const retryHeader = (retryAt: Date) => ({
+      "Retry-After": String(Math.max(1, Math.ceil((retryAt.getTime() - now.getTime()) / 1000))),
+    });
+    switch (decision.kind) {
+      case "cooldown":
+        return apiError(
+          "cooldown",
+          "Sync now can run once every 5 minutes.",
+          { retry_at: decision.retryAt.toISOString() },
+          retryHeader(decision.retryAt),
+        );
+      case "throttled":
+        return apiError(
+          "throttled",
+          "Meta asked us to slow down; syncing resumes automatically.",
+          { retry_at: decision.retryAt.toISOString() },
+          retryHeader(decision.retryAt),
+        );
+      case "in_progress":
+      case "allowed": // lost a race with another request
+        return apiError("conflict", "A sync is already running.");
+      default: {
+        const unreachable: never = decision;
+        return unreachable;
+      }
+    }
+  }
+
+  after(async () => {
+    try {
+      await runMetaSync({ connectionId, includeTree: true, insights: "backfill" });
+    } catch (error) {
+      // runMetaSync records its own failures; this only covers a crash in that
+      // bookkeeping, so the connection never stays stuck in `syncing`.
+      await admin
+        .from("meta_connections")
+        .update({ status: "error", last_sync_error: "Sync stopped unexpectedly. Try again." })
+        .eq("id", connectionId)
+        .eq("status", "syncing");
+      await captureServerException(error, { code: "sync_bookkeeping_failed", route: "/api/meta/sync", routeType: "route" });
+    }
+  });
+
+  return NextResponse.json(
+    { status: "started", connection_id: connectionId, started_at: nowIso },
+    { status: 202 },
+  );
+}

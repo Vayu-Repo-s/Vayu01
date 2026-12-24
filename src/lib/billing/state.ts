@@ -1,0 +1,65 @@
+import "server-only";
+import { z } from "zod";
+import type { UserClient } from "@/lib/api/http";
+
+/**
+ * A workspace's billing state, from get_workspace_billing (migration
+ * 20261223175727_workspace_billing). An editor's row has `access` and NULLs.
+ */
+
+export const BILLING_STATUSES = ["trialing", "active", "past_due", "cancelled", "expired"] as const;
+export type BillingStatus = (typeof BILLING_STATUSES)[number];
+export type BillingAccess = "full" | "paused";
+
+const accessSchema = z.enum(["full", "paused"]);
+const timestampSchema = z.iso.datetime({ offset: true });
+
+const managerRowSchema = z.strictObject({
+  can_manage: z.literal(true),
+  access: accessSchema,
+  billed: z.boolean(),
+  status: z.enum(BILLING_STATUSES).nullable(),
+  trial_ends_at: timestampSchema.nullable(),
+  current_period_end: timestampSchema.nullable(),
+  cancel_at_period_end: z.boolean(),
+  has_portal: z.boolean(),
+  billed_in_other_workspace: z.boolean(),
+});
+
+/** Anything but NULL beside `access` is a leak, and fails the parse. */
+const editorRowSchema = z.strictObject({
+  can_manage: z.null(),
+  access: accessSchema,
+  billed: z.null(),
+  status: z.null(),
+  trial_ends_at: z.null(),
+  current_period_end: z.null(),
+  cancel_at_period_end: z.null(),
+  has_portal: z.null(),
+  billed_in_other_workspace: z.null(),
+});
+
+const rowsSchema = z.tuple([z.union([managerRowSchema, editorRowSchema])]);
+
+export type ManagerBilling = z.infer<typeof managerRowSchema>;
+
+export type BillingState =
+  | { kind: "manager"; billing: ManagerBilling }
+  | { kind: "editor"; access: BillingAccess }
+  | { kind: "not_found" }
+  | { kind: "error" };
+
+export async function getBillingState({
+  supabase,
+  workspaceId,
+}: {
+  supabase: UserClient;
+  workspaceId: number;
+}): Promise<BillingState> {
+  const { data, error } = await supabase.rpc("get_workspace_billing", { p_workspace_id: workspaceId });
+  if (error) return { kind: error.code === "P0002" ? "not_found" : "error" };
+  const parsed = rowsSchema.safeParse(data);
+  if (!parsed.success) return { kind: "error" };
+  const [row] = parsed.data;
+  return row.can_manage === true ? { kind: "manager", billing: row } : { kind: "editor", access: row.access };
+}

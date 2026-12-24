@@ -1,0 +1,30 @@
+# Secrets and local settings must never reach the build context.
+**/.env*
+**/*.pem
+.mcp.json
+/*.sql
+.claude
+.vercel
+
+# Version control and generated files
+.git
+.gitignore
+**/node_modules
+**/.next
+**/*.tsbuildinfo
+**/.DS_Store
+next-env.d.ts
+cache
+coverage
+build
+out
+
+# Not part of the app
+docs
+.github
+supabase
+**/*.md
+Dockerfile*
+.dockerignore
+compose*.y*ml
+docker-compose*.y*ml
