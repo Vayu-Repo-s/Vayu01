@@ -5,7 +5,7 @@ import { useActionState, useEffect, useState } from "react";
 import { AccessCard, SignOut } from "@/components/access";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
+import { PasswordInput } from "@/components/ui/password-input";
 import type { EmailLink } from "@/lib/auth/email-link";
 import { newPasswordSchema } from "@/lib/auth/new-password";
 import { signOutDestination } from "@/lib/destinations";
@@ -245,13 +245,14 @@ function ResetPasswordAttempt({
           <FieldGroup>
             <Field data-invalid={passwordError ? "true" : undefined}>
               <FieldLabel htmlFor="reset-password">New password</FieldLabel>
-              <Input
+              <PasswordInput
                 id="reset-password"
                 name="password"
-                type="password"
                 required
                 minLength={8}
                 autoComplete="new-password"
+                showLabel="Show new password"
+                hideLabel="Hide new password"
                 aria-invalid={passwordError ? true : undefined}
                 aria-describedby={passwordError ? "reset-password-error" : "reset-password-hint"}
                 onChange={() => {
@@ -270,13 +271,14 @@ function ResetPasswordAttempt({
 
             <Field data-invalid={confirmError ? "true" : undefined}>
               <FieldLabel htmlFor="reset-confirm-password">Confirm new password</FieldLabel>
-              <Input
+              <PasswordInput
                 id="reset-confirm-password"
                 name="confirm_password"
-                type="password"
                 required
                 minLength={8}
                 autoComplete="new-password"
+                showLabel="Show confirm password"
+                hideLabel="Hide confirm password"
                 aria-invalid={confirmError ? true : undefined}
                 aria-describedby={confirmError ? "reset-confirm-error" : undefined}
                 onChange={() => {

@@ -12,6 +12,7 @@ import {
   FieldDescription,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { PasswordInput } from "@/components/ui/password-input";
 import { oauthFailureMessage } from "@/lib/auth/oauth-failure";
 import { signIn, signInWithGoogle, signUp, type AuthFormState } from "./actions";
 
@@ -232,10 +233,9 @@ function Credentials({
                     </Link>
                   )}
                 </div>
-                <Input
+                <PasswordInput
                   id="password"
                   name="password"
-                  type="password"
                   required
                   minLength={8}
                   autoComplete={creating ? "new-password" : "current-password"}

@@ -249,6 +249,10 @@ describe("ResetPasswordForm", () => {
     expect(mismatch).toContain("Passwords don’t match");
     expect(mismatch).toContain("Update password");
     expect(mismatch).toContain("sam@vayu.test");
+    expect(mismatch).toContain('aria-label="Show new password"');
+    expect(mismatch).toContain('aria-controls="reset-password"');
+    expect(mismatch).toContain('aria-label="Show confirm password"');
+    expect(mismatch).toContain('aria-controls="reset-confirm-password"');
 
     // Simulate post-clear state: link is null, next "/join" retained for this attempt
     vi.spyOn(useEmailLinkModule, "useEmailLink").mockReturnValue({

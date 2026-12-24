@@ -161,6 +161,8 @@ describe("/login Continue with Google", () => {
       expect(emailForm).toContain('name="next" value="/invite"');
       expect(emailForm).toContain('type="email"');
       expect(emailForm).toContain('type="password"');
+      expect(emailForm).toContain('aria-label="Show password"');
+      expect(emailForm).toContain('aria-controls="password"');
     },
   );
 
