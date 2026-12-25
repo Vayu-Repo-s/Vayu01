@@ -7,6 +7,8 @@ import { FilterPopover } from "@/components/filter-popover";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
+import { StreamedCacheSeeder } from "../_cache/stream-seeder";
+import { workspaceCache } from "../_cache/swr-cache";
 import { NativeSelect } from "../_manage/native-select";
 import { Board } from "./board";
 import {
@@ -28,6 +30,7 @@ import {
   type LeaderboardBoard,
   type LeaderboardState,
   type DisplayLevel,
+  type WorkspaceLeaderboard,
   type Preset,
 } from "./model";
 
@@ -190,11 +193,13 @@ function Editors({
   today,
   canDrill,
   nav,
+  initialLeaderboardPromise,
 }: {
   workspace: number;
   today: string;
   canDrill: boolean;
   nav: ReactNode;
+  initialLeaderboardPromise?: Promise<WorkspaceLeaderboard | null> | null;
 }) {
   const params = useSearchParams();
   const query = leaderboardQuery(params);
@@ -203,9 +208,20 @@ function Editors({
   const board = shownBoard(params);
   const display = displayLevel(params);
   const issue = leaderboardIssue(query);
-  const url = issue ? null : "/api/workspaces/" + workspace + "/leaderboard" + (query.size ? "?" + query : "");
+  const defaultUrl = "/api/workspaces/" + workspace + "/leaderboard";
+  const url = issue ? null : defaultUrl + (query.size ? "?" + query : "");
   const [state, setState] = useState<LeaderboardState>();
   const [attempt, setAttempt] = useState(0);
+
+  const handleStreamedLeaderboard = (leaderboard: WorkspaceLeaderboard) => {
+    const scope = workspaceCache.resolveScope(workspace);
+    workspaceCache.seedIfAbsent(scope, defaultUrl, leaderboard);
+    if (url === defaultUrl) {
+      setState((prev) =>
+        prev?.key === defaultUrl && prev.data ? prev : { key: defaultUrl, data: leaderboard },
+      );
+    }
+  };
 
   useEffect(() => {
     if (!url) return;
@@ -216,6 +232,7 @@ function Editors({
 
   return (
     <>
+      <StreamedCacheSeeder promise={initialLeaderboardPromise} onData={handleStreamedLeaderboard} />
       <Title />
       {nav}
       <div className="grid justify-items-center gap-3 sm:grid-cols-[1fr_auto_1fr] sm:items-center">
@@ -293,10 +310,12 @@ export function Leaderboard({
   workspace,
   today,
   financial,
+  initialLeaderboardPromise,
 }: {
   workspace: number;
   today: string;
   financial: ReactNode;
+  initialLeaderboardPromise?: Promise<WorkspaceLeaderboard | null> | null;
 }) {
   const params = useSearchParams();
   const canManage = Boolean(financial);
@@ -333,7 +352,13 @@ export function Leaderboard({
           {financial}
         </>
       ) : (
-        <Editors workspace={workspace} today={today} canDrill={canManage} nav={nav} />
+        <Editors
+          workspace={workspace}
+          today={today}
+          canDrill={canManage}
+          nav={nav}
+          initialLeaderboardPromise={initialLeaderboardPromise}
+        />
       )}
     </div>
   );

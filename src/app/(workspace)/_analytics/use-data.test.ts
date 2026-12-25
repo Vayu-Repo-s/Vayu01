@@ -1,8 +1,12 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { workspaceCache } from "../_cache/swr-cache";
 import { watchReport } from "./use-data";
 
 vi.mock("../shell", () => ({ metricsUpdatedEvent: "vayu:metrics-updated" }));
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  workspaceCache.clearAll();
+});
 
 it("skips Strict Mode immediate disposal without fetching", async () => {
   const events = new EventTarget();

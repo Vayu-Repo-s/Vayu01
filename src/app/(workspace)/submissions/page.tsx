@@ -3,7 +3,7 @@ import { BriefsGate } from "../_briefs/gate";
 
 export default function Page() {
   return (
-    <Suspense fallback={<p role="status">Checking workspace…</p>}>
+    <Suspense fallback={null}>
       <BriefsGate />
     </Suspense>
   );

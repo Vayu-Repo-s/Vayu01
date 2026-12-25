@@ -165,14 +165,43 @@ describe("GET creative-library", () => {
     expect(await response.text()).not.toContain(key);
   });
 
-  it("401 signed out; 404 for an outsider, another workspace and a malformed id, before any read", async () => {
+  it("401 signed out and 404 for a malformed id, before any read", async () => {
     state.user = createFakeSupabase({ respond: () => ok(null), userId: null });
     expect((await load()).status).toBe(401);
-    for (const [role, id] of [[null, WS], ["editor", 20], ["owner", 20], ["owner", "abc"]] as const) {
-      const user = signIn({ role });
-      expect((await load("", id)).status).toBe(404);
-      expect(work(user)).toEqual([]);
-    }
+    expect(state.user.calls).toEqual([]);
+    const user = signIn({ role: "owner" });
+    expect((await load("", "abc")).status).toBe(404);
+    expect(user.calls).toEqual([]);
+  });
+
+  // The check runs beside the reads, so it has to win even when they all succeed.
+  it.each([[null, WS], ["editor", 20], ["owner", 20]] as const)("404 for role %s on workspace %s, whatever the reads answer", async (role, id) => {
+    const user = libraryClient({ role, items: [managerItem], rpcRole: "owner" });
+    const response = await load("", id);
+    expect(response.status).toBe(404);
+    expect(allKeys(await response.json()).filter((key) => HIDDEN_FROM_EDITORS.test(key))).toEqual([]);
+    expect(work(user)).toHaveLength(4);
+
+    signIn({ role, handle: () => pgError("XX000") });
+    expect((await load("", id)).status).toBe(404);
+  });
+
+  it("404 for an outsider with an invalid query, before any read", async () => {
+    const user = signIn({ role: null });
+    expect((await load("from=2026-11-01")).status).toBe(404);
+    expect(work(user)).toEqual([]);
+  });
+
+  it("500 when the membership can't be checked, even if the reads succeed", async () => {
+    state.user = createFakeSupabase({
+      respond: (c) => {
+        if (c.table === "workspace_members") return pgError("XX000");
+        return ok(c.table === "get_creative_library_items" ? page("owner", [managerItem]) : []);
+      },
+    });
+    const response = await load();
+    expect(response.status).toBe(500);
+    expect(await response.json()).toMatchObject({ error: { message: "Could not check your workspace role." } });
   });
 
   it("passes the filters on and scopes the lists to the workspace", async () => {

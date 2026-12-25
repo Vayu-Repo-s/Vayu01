@@ -1,9 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { analyticsRpcError } from "@/lib/analytics/payloads";
 import { parseLibraryQuery } from "@/lib/analytics/query";
-import { apiError, requireWorkspaceMember } from "@/lib/api/http";
-import { listColumns, listEditors, listTagGroups } from "@/lib/creative-library/library";
-import { editorLibrarySchema, managerLibrarySchema } from "@/lib/creative-library/payloads";
+import { apiError, parseId, requireMember, requireUser } from "@/lib/api/http";
+import { parseCreativeLibrary, readCreativeLibrary } from "@/lib/creative-library/load";
 
 /**
  * GET /api/workspaces/:workspaceId/creative-library (any member)
@@ -17,48 +15,33 @@ import { editorLibrarySchema, managerLibrarySchema } from "@/lib/creative-librar
  *     revenue, roas, cpa and currency; an editor's items don't have those
  *     keys. The schema is picked by the caller's role and is strict, so an
  *     unexpected key answers 500. Outsider 404.
+ *
+ * The membership check runs at the same time as the reads to save a round
+ * trip. It always answers first, and every read is limited to members by RLS
+ * or by its RPC.
  */
 
 type Context = { params: Promise<{ workspaceId: string }> };
 
 export async function GET(request: NextRequest, { params }: Context) {
-  const access = await requireWorkspaceMember((await params).workspaceId);
-  if (access.kind === "error") return access.response;
-  const { supabase, workspaceId, role } = access.ctx;
+  const auth = await requireUser();
+  if (auth.kind === "error") return auth.response;
+  const { supabase, userId } = auth;
+  const workspaceId = parseId((await params).workspaceId);
+  if (workspaceId === null) return apiError("not_found", "Workspace not found.");
 
   const parsed = parseLibraryQuery(request.nextUrl.searchParams, new Date());
-  if (parsed.kind === "error") return parsed.response;
-  const { from, to, search, tagOptionIds, editorId, limit, offset } = parsed.query;
-
-  const [library, columns, tagGroups, editors] = await Promise.all([
-    supabase.rpc("get_creative_library_items", {
-      p_workspace_id: workspaceId,
-      p_date_from: from,
-      p_date_to: to,
-      p_limit: limit,
-      p_offset: offset,
-      ...(search === null ? {} : { p_search: search }),
-      ...(tagOptionIds === null ? {} : { p_tag_option_ids: tagOptionIds }),
-      ...(editorId === null ? {} : { p_editor_id: editorId }),
-    }),
-    listColumns({ supabase, workspaceId }),
-    listTagGroups({ supabase, workspaceId }),
-    listEditors({ supabase, workspaceId }),
-  ]);
-  if (library.error) {
-    return analyticsRpcError({ error: library.error, notFoundMessage: "Workspace not found.", audience: role === "editor" ? "editor" : "owner" });
+  if (parsed.kind === "error") {
+    const member = await requireMember({ supabase, userId, workspaceId });
+    return member.kind === "error" ? member.response : parsed.response;
   }
-  if (columns.kind === "error") return columns.response;
-  if (tagGroups.kind === "error") return tagGroups.response;
-  if (editors.kind === "error") return editors.response;
 
-  const payload = (role === "editor" ? editorLibrarySchema : managerLibrarySchema).safeParse(library.data);
-  if (!payload.success) return apiError("server_error", "The creative library could not be read.");
-  return NextResponse.json({
-    ...payload.data,
-    columns: columns.columns,
-    tagGroups: tagGroups.tagGroups,
-    editors: editors.editors,
-    canManage: true,
-  });
+  const [member, reads] = await Promise.all([
+    requireMember({ supabase, userId, workspaceId }),
+    readCreativeLibrary({ supabase, workspaceId, query: parsed.query }),
+  ]);
+  if (member.kind === "error") return member.response;
+  const loaded = parseCreativeLibrary({ role: member.role, reads });
+  if (loaded.kind === "error") return loaded.response;
+  return NextResponse.json(loaded.library);
 }

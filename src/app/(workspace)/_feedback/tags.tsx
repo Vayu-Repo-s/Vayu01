@@ -1,6 +1,7 @@
 "use client";
 
 import { isBillingRequired, notifyPausedWrite, pausedWriteMessage } from "../_billing/refresh";
+import { workspaceVerificationGate } from "../workspace-guard.model";
 import { Fragment, createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { CircleCheck, CircleDashed, CircleDot, CircleAlert, LockKeyhole, Plus, Tag as TagIcon } from "lucide-react";
 import { Popover } from "radix-ui";
@@ -59,6 +60,10 @@ export function feedbackState(payload: unknown, manager: boolean) {
 }
 
 export async function saveFeedback(url: string, change: Change) {
+  const verified = await workspaceVerificationGate.waitUntilVerified();
+  if (!verified) {
+    throw new Error("Could not verify your active workspace. Reload to continue.");
+  }
   const response = change.action === "remove"
     ? await fetch(url + "/" + change.id, { method: "DELETE" })
     : await fetch(url, {

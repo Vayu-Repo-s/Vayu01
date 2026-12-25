@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
+  Suspense,
+  use,
   useCallback,
   useEffect,
   useId,
@@ -133,6 +135,7 @@ export type OverviewViewProps = {
   data: OverviewData | null;
   /** Owner/Admin-only last-30-days editor spend summary from the server RPC. */
   editorSpend?: EditorSpendSummary | null;
+  editorSpendPromise?: Promise<EditorSpendSummary | null> | null;
   fallback?: ReactNode;
   nowMs: number;
   onSelectPreset: (preset: RangePreset) => void;
@@ -184,6 +187,7 @@ export function OverviewView({
   products,
   data,
   editorSpend = null,
+  editorSpendPromise = null,
   fallback,
   nowMs,
   onSelectPreset,
@@ -222,6 +226,7 @@ export function OverviewView({
           selection={selection}
           data={data}
           editorSpend={editorSpend}
+          editorSpendPromise={editorSpendPromise}
           matchedAdIds={currencies.matchedAdIds}
           currency={currencies.currency}
           canComparePrev={currencies.canComparePrev}
@@ -255,11 +260,21 @@ export function OverviewView({
   );
 }
 
+function StreamedEditorSpendCard({
+  promise,
+}: {
+  promise: Promise<EditorSpendSummary | null>;
+}) {
+  const summary = use(promise);
+  return summary ? <EditorSpendCard summary={summary} /> : null;
+}
+
 function OverviewBody({
   workspaceId,
   selection,
   data: { catalog, scoreboard, metrics },
   editorSpend,
+  editorSpendPromise,
   matchedAdIds,
   currency,
   canComparePrev,
@@ -270,6 +285,7 @@ function OverviewBody({
   selection: OverviewSelection;
   data: OverviewData;
   editorSpend: EditorSpendSummary | null;
+  editorSpendPromise?: Promise<EditorSpendSummary | null> | null;
   matchedAdIds: ReadonlySet<number>;
   currency: string | null;
   canComparePrev: boolean;
@@ -448,7 +464,13 @@ function OverviewBody({
           />
         </ul>
 
-        {editorSpend && <EditorSpendCard summary={editorSpend} />}
+        {editorSpend ? (
+          <EditorSpendCard summary={editorSpend} />
+        ) : editorSpendPromise ? (
+          <Suspense fallback={null}>
+            <StreamedEditorSpendCard promise={editorSpendPromise} />
+          </Suspense>
+        ) : null}
 
         <div className="overview-grid">
           <section
@@ -1362,11 +1384,13 @@ export function OverviewDashboard({
   today,
   initialNowMs,
   editorSpend = null,
+  editorSpendPromise = null,
 }: {
   workspace: number;
   today: string;
   initialNowMs?: number;
   editorSpend?: EditorSpendSummary | null;
+  editorSpendPromise?: Promise<EditorSpendSummary | null> | null;
 }) {
   const router = useRouter();
   const pathname = usePathname() || "/";
@@ -1493,6 +1517,7 @@ export function OverviewDashboard({
       products={catalog?.products ?? []}
       data={data}
       editorSpend={editorSpend}
+      editorSpendPromise={editorSpendPromise}
       fallback={fallback}
       nowMs={nowMs}
       onSelectPreset={handleSelectPreset}

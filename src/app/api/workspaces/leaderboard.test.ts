@@ -150,14 +150,33 @@ describe("GET leaderboard: access", () => {
     expect(rpcCalls(user).map((c) => c.table)).toEqual(["get_workspace_leaderboard"]);
   });
 
-  it("404 for a non-member and for another workspace, without calling the RPC", async () => {
-    const outsider = signIn({ role: null });
-    expect((await call()).status).toBe(404);
-    expect(rpcCalls(outsider)).toEqual([]);
+  // The check runs beside the RPC, so it has to win even over a successful read.
+  it.each([
+    ["a non-member", null, WS],
+    ["another workspace", "editor", 20],
+  ] as const)("404 for %s, whatever the RPC answers", async (_name, role, id) => {
+    for (const result of [ok(payload), pgError("P0002", "workspace_not_found"), pgError("XX000")]) {
+      const user = signIn({ role, handle: respondRpc("get_workspace_leaderboard", result) });
+      const response = await call(PERIOD, id);
+      expect(response.status).toBe(404);
+      expect(await response.text()).not.toContain("Ava");
+      expect(rpcCalls(user)).toHaveLength(1);
+    }
+  });
 
-    const editor = signIn({ role: "editor" });
-    expect((await call(PERIOD, 20)).status).toBe(404);
-    expect(rpcCalls(editor)).toEqual([]);
+  it("404 for a non-member with an invalid query, without calling the RPC", async () => {
+    const outsider = signIn({ role: null });
+    expect((await call("from=2026-11-01")).status).toBe(404);
+    expect(rpcCalls(outsider)).toEqual([]);
+  });
+
+  it("500 when the membership can't be checked, even if the RPC answers", async () => {
+    state.user = createFakeSupabase({
+      respond: (c) => (c.table === "workspace_members" ? pgError("XX000") : ok(payload)),
+    });
+    const response = await call();
+    expect(response.status).toBe(500);
+    expect(await response.text()).not.toContain("Ava");
   });
 
   it.each(["abc", "-1", "0", "1.5", ""])("404 for the malformed workspace id %s, before any query", async (id) => {

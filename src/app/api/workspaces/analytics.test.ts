@@ -320,6 +320,8 @@ const OWNER_ROUTES: { name: string; call: (workspaceId?: string | number, query?
       editorPerformance.GET(get(`/x/editors/1/performance?${q}`), ctx({ workspaceId: String(w ?? WS), editorId: "1" })),
   },
 ];
+/** These check the role before the RPC. The scoreboard runs both at once (see "GET scoreboard: access"). */
+const CHECK_FIRST = (route: { name: string }) => route.name !== "GET scoreboard";
 const ALL_ROUTES = [
   ...OWNER_ROUTES,
   { name: "GET my-performance", call: (w?: string | number, q = PERIOD) => myPerformance.GET(get(`/x/my-performance?${q}`), ws(w)) },
@@ -335,7 +337,7 @@ describe("RBAC on the analytics routes", () => {
     expect((await call()).status).toBe(401);
   });
 
-  it.each(ALL_ROUTES)("$name: 404 for a non-member and for another workspace, without calling the RPC", async ({ call }) => {
+  it.each(ALL_ROUTES.filter(CHECK_FIRST))("$name: 404 for a non-member and for another workspace, without calling the RPC", async ({ call }) => {
     const outsider = signIn({ role: null });
     expect((await call()).status).toBe(404);
     expect(rpcCalls(outsider)).toEqual([]);
@@ -351,7 +353,7 @@ describe("RBAC on the analytics routes", () => {
     expect(user.calls).toEqual([]);
   });
 
-  it.each(OWNER_ROUTES)("$name: 403 for an editor, with no database reads past the role check", async ({ call }) => {
+  it.each(OWNER_ROUTES.filter(CHECK_FIRST))("$name: 403 for an editor, with no database reads past the role check", async ({ call }) => {
     const user = signIn({ role: "editor" });
     const response = await call();
     expect(response.status).toBe(403);
@@ -379,6 +381,43 @@ describe("RBAC on the analytics routes", () => {
       expect(response.status, query).toBe(400);
       expect(rpcCalls(user)).toEqual([]);
     }
+  });
+});
+
+describe("GET scoreboard: access", () => {
+  const load = (query = PERIOD, workspaceId: string | number = WS) => scoreboard.GET(get(`/x/scoreboard?${query}`), ws(workspaceId));
+
+  // The check runs beside the RPC, so it has to win even over a successful read.
+  it.each([
+    ["a non-member", null, WS, 404],
+    ["another workspace", "owner", 20, 404],
+    ["an editor", "editor", WS, 403],
+  ] as const)("refuses %s, whatever the RPC answers", async (_name, role, id, status) => {
+    for (const result of [ok(scoreboardPayload), pgError("42501"), pgError("XX000")]) {
+      const user = signIn({ role, handle: respondRpc("get_owner_scoreboard", result) });
+      const response = await load(PERIOD, id);
+      expect(response.status).toBe(status);
+      expect(allKeys(await response.json()).filter((key) => FINANCIAL_KEY.test(key))).toEqual([]);
+      expect(rpcCalls(user)).toHaveLength(1);
+    }
+  });
+
+  it.each([
+    [null, 404],
+    ["editor", 403],
+  ] as const)("a %s caller with an invalid query gets %i, without calling the RPC", async (role, status) => {
+    const user = signIn({ role });
+    expect((await load("")).status).toBe(status);
+    expect(rpcCalls(user)).toEqual([]);
+  });
+
+  it("500 when the role can't be checked, even if the RPC answers", async () => {
+    state.user = createFakeSupabase({
+      respond: (c) => (c.table === "workspace_members" ? pgError("XX000") : ok(scoreboardPayload)),
+    });
+    const response = await load();
+    expect(response.status).toBe(500);
+    expect(allKeys(await response.json()).filter((key) => FINANCIAL_KEY.test(key))).toEqual([]);
   });
 });
 

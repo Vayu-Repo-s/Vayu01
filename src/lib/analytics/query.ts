@@ -127,6 +127,16 @@ export function defaultLeaderboardPeriod(now: Date): Period {
   return lastDays(7, now);
 }
 
+/** What the leaderboard page asks for on a first visit: its API query string is empty. */
+export function defaultLeaderboardQuery(now: Date): LeaderboardQuery {
+  return { ...defaultLeaderboardPeriod(now), role: null };
+}
+
+/** What the financial view asks for on a first visit: the last 30 inclusive UTC days, no filter. */
+export function defaultOwnerQuery(now: Date): OwnerQuery {
+  return { ...lastDays(30, now), productId: null, role: null };
+}
+
 /** from/to (optional together) plus the optional role filter (any member). */
 export function parseLeaderboardQuery(params: URLSearchParams, now: Date): Parsed<LeaderboardQuery> {
   const parsed = leaderboardQuerySchema.safeParse(readParams(params, ["from", "to", "role"]));
@@ -190,4 +200,12 @@ export function parseLibraryQuery(params: URLSearchParams, now: Date): Parsed<Li
     kind: "ok",
     query: { ...period, search: search ?? null, tagOptionIds: tags ?? null, editorId: editor_id ?? null, limit, offset },
   };
+}
+
+/** The Creative Library page's page size (its DEFAULT_PAGE_LIMIT); the API's own default is 500. */
+const LIBRARY_PAGE_LIMIT = 50;
+
+/** What the Creative Library page asks for on a first visit: `preset=30d&limit=50`. */
+export function defaultLibraryQuery(now: Date): LibraryQuery {
+  return { ...lastDays(30, now), search: null, tagOptionIds: null, editorId: null, limit: LIBRARY_PAGE_LIMIT, offset: 0 };
 }

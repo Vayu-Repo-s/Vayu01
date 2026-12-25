@@ -10,7 +10,7 @@ import { Setup } from "./setup";
 type Props = { section: "editors" | "team" | "assign" | "settings" };
 export function Management(props: Props) {
   return (
-    <Suspense fallback={<p role="status">Checking workspace…</p>}>
+    <Suspense fallback={null}>
       <ManagerGate {...props} />
     </Suspense>
   );

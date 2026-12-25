@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { loadLeaderboard } from "@/lib/analytics/load";
 import { parseLeaderboardQuery } from "@/lib/analytics/query";
-import { analyticsRpcError, workspaceLeaderboardSchema } from "@/lib/analytics/payloads";
 import { apiError, parseId, requireMember, requireUser } from "@/lib/api/http";
 
 /**
@@ -13,6 +13,9 @@ import { apiError, parseId, requireMember, requireUser } from "@/lib/api/http";
  *     and the top 10 creative units. Calls only get_workspace_leaderboard,
  *     which returns no financial field; the strict schema turns an
  *     unexpected key into a 500 instead of a leak. Outsider → 404.
+ *
+ * The membership check and the RPC run at the same time to save a round trip.
+ * The check always answers first, and the RPC refuses outsiders itself.
  */
 
 type Context = { params: Promise<{ workspaceId: string }> };
@@ -24,21 +27,17 @@ export async function GET(request: NextRequest, { params }: Context) {
   const workspaceId = parseId((await params).workspaceId);
   if (workspaceId === null) return apiError("not_found", "Workspace not found.");
 
-  const member = await requireMember({ supabase, userId, workspaceId });
-  if (member.kind === "error") return member.response;
-
   const query = parseLeaderboardQuery(request.nextUrl.searchParams, new Date());
-  if (query.kind === "error") return query.response;
+  if (query.kind === "error") {
+    const member = await requireMember({ supabase, userId, workspaceId });
+    return member.kind === "error" ? member.response : query.response;
+  }
 
-  const { data, error } = await supabase.rpc("get_workspace_leaderboard", {
-    p_workspace_id: workspaceId,
-    p_date_from: query.query.from,
-    p_date_to: query.query.to,
-    ...(query.query.role === null ? {} : { p_role: query.query.role }),
-  });
-  if (error) return analyticsRpcError({ error, notFoundMessage: "Workspace not found.", audience: "editor" });
-
-  const leaderboard = workspaceLeaderboardSchema.safeParse(data);
-  if (!leaderboard.success) return apiError("server_error", "The leaderboard could not be read.");
-  return NextResponse.json({ leaderboard: leaderboard.data });
+  const [member, loaded] = await Promise.all([
+    requireMember({ supabase, userId, workspaceId }),
+    loadLeaderboard({ supabase, workspaceId, query: query.query }),
+  ]);
+  if (member.kind === "error") return member.response;
+  if (loaded.kind === "error") return loaded.response;
+  return NextResponse.json({ leaderboard: loaded.leaderboard });
 }

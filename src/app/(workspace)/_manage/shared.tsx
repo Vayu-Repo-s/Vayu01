@@ -4,6 +4,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { isBillingRequired, notifyPausedWrite } from "../_billing/refresh";
+import { isAccessLossStatus, workspaceCache, workspaceIdFromApiUrl } from "../_cache/swr-cache";
+import { workspaceVerificationGate } from "../workspace-guard.model";
 import { problem } from "./model";
 
 export class ApiError extends Error {
@@ -21,6 +23,16 @@ export async function api<T = unknown>(
   data?: object,
   signal?: AbortSignal,
 ): Promise<T> {
+  if (method !== "GET") {
+    const verified = await workspaceVerificationGate.waitUntilVerified(signal);
+    if (!verified) {
+      throw new ApiError(
+        "Could not verify your active workspace. Reload to continue.",
+        409,
+        "workspace_unverified",
+      );
+    }
+  }
   const multipart = data instanceof FormData;
   const response = await fetch(url, {
     method,
@@ -40,7 +52,15 @@ export async function api<T = unknown>(
       data.mode === "csv_only" &&
       !("access_token" in data)
     );
-  if (!response.ok || !body)
+  const payloadWorkspaceId = multipart
+    ? Number(data.get("workspace_id"))
+    : data && "workspace_id" in data
+      ? Number(data.workspace_id)
+      : NaN;
+  if (!response.ok || !body) {
+    if (isAccessLossStatus(response.status)) {
+      workspaceCache.clearAll();
+    }
     throw new ApiError(
       problem(response.status, body?.error, isSecretConnectionSave, {
         canManage: isBillingRequired(response.status, body?.error) && method !== "GET"
@@ -50,6 +70,17 @@ export async function api<T = unknown>(
       response.status,
       typeof body?.error?.reason === "string" ? body.error.reason : undefined,
     );
+  }
+  if (method !== "GET") {
+    const targetWorkspaceId =
+      workspaceIdFromApiUrl(url) ??
+      (Number.isSafeInteger(payloadWorkspaceId) && payloadWorkspaceId > 0 ? payloadWorkspaceId : null);
+    if (targetWorkspaceId !== null) {
+      workspaceCache.invalidateWorkspace(targetWorkspaceId);
+    } else {
+      workspaceCache.clearAll();
+    }
+  }
   return body;
 }
 function message(error: unknown) {

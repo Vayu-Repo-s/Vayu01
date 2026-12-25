@@ -1,4 +1,6 @@
 import { isBillingRequired, notifyPausedWrite } from "../_billing/refresh";
+import { isAccessLossStatus, workspaceCache, workspaceIdFromApiUrl } from "../_cache/swr-cache";
+import { workspaceVerificationGate } from "../workspace-guard.model";
 import type { WorkspaceRole } from "@/lib/api/http";
 import type {
   LibraryCellValue,
@@ -33,6 +35,16 @@ async function requestJson<T>(
   body?: object,
   signal?: AbortSignal,
 ): Promise<T> {
+  if (method !== "GET") {
+    const verified = await workspaceVerificationGate.waitUntilVerified(signal);
+    if (!verified) {
+      throw new LibraryApiError(
+        "Could not verify your active workspace. Reload to continue.",
+        409,
+        "workspace_unverified",
+      );
+    }
+  }
   const response = await fetch(url, {
     method,
     signal,
@@ -42,6 +54,9 @@ async function requestJson<T>(
   });
   const payload = await response.json().catch(() => null);
   if (!response.ok || payload === null) {
+    if (isAccessLossStatus(response.status)) {
+      workspaceCache.clearAll();
+    }
     const errorObj = payload && typeof payload === "object" && "error" in payload ? payload.error : undefined;
     const reason =
       errorObj && typeof errorObj === "object" && "reason" in errorObj && typeof errorObj.reason === "string"
@@ -50,7 +65,67 @@ async function requestJson<T>(
     const canManage = method !== "GET" && isBillingRequired(response.status, errorObj) && notifyPausedWrite(url);
     throw new LibraryApiError(formatLibraryError(response.status, errorObj, canManage), response.status, reason);
   }
+  if (method !== "GET") {
+    const workspaceId = workspaceIdFromApiUrl(url);
+    if (workspaceId !== null) {
+      workspaceCache.invalidateWorkspace(workspaceId);
+    } else {
+      workspaceCache.clearAll();
+    }
+  }
   return payload as T;
+}
+
+function libraryCacheTarget(base: string, filters: LibraryFilterState, expectedRole: WorkspaceRole) {
+  const qs = buildLibraryQueryString(filters);
+  const url = `${base}/creative-library?${qs}`;
+  const workspaceId = workspaceIdFromApiUrl(base);
+  const scope = workspaceId !== null ? workspaceCache.resolveScope(workspaceId, expectedRole) : null;
+  return { url, scope };
+}
+
+export function getCachedCreativeLibraryEntry({
+  base,
+  filters,
+  expectedRole,
+}: {
+  base: string;
+  filters: LibraryFilterState;
+  expectedRole: WorkspaceRole;
+}) {
+  const { url, scope } = libraryCacheTarget(base, filters, expectedRole);
+  if (!scope) return null;
+  return workspaceCache.get<LibraryResponse>(scope, url);
+}
+
+export function getCachedCreativeLibrary({
+  base,
+  filters,
+  expectedRole,
+}: {
+  base: string;
+  filters: LibraryFilterState;
+  expectedRole: WorkspaceRole;
+}): LibraryResponse | null {
+  return getCachedCreativeLibraryEntry({ base, filters, expectedRole })?.data ?? null;
+}
+
+export function seedCreativeLibrary({
+  base,
+  filters,
+  expectedRole,
+  data,
+  ifAbsent = true,
+}: {
+  base: string;
+  filters: LibraryFilterState;
+  expectedRole: WorkspaceRole;
+  data: LibraryResponse;
+  ifAbsent?: boolean;
+}): boolean {
+  const { url, scope } = libraryCacheTarget(base, filters, expectedRole);
+  if (!scope) return false;
+  return workspaceCache.seed(scope, url, data, { ifAbsent });
 }
 
 export async function fetchCreativeLibrary({
@@ -58,28 +133,43 @@ export async function fetchCreativeLibrary({
   filters,
   expectedRole,
   signal,
+  force = false,
 }: {
   base: string;
   filters: LibraryFilterState;
   expectedRole: WorkspaceRole;
   signal?: AbortSignal;
+  force?: boolean;
 }): Promise<LibraryResponse> {
-  const qs = buildLibraryQueryString(filters);
-  const raw = await requestJson<unknown>(`${base}/creative-library?${qs}`, "GET", undefined, signal);
-  const parsed = parseLibraryResponse(raw, expectedRole);
-  if (parsed === null) {
-    const reportedRole =
-      raw && typeof raw === "object" && "role" in raw && typeof raw.role === "string" ? raw.role : null;
-    if (reportedRole !== null && reportedRole !== expectedRole) {
-      throw new LibraryApiError(
-        "Your workspace role changed in another tab. Reload to continue.",
-        409,
-        "role_mismatch",
-      );
+  const { url, scope } = libraryCacheTarget(base, filters, expectedRole);
+  const runFetch = async (fetchSignal?: AbortSignal): Promise<LibraryResponse> => {
+    const raw = await requestJson<unknown>(url, "GET", undefined, fetchSignal);
+    const parsed = parseLibraryResponse(raw, expectedRole);
+    if (parsed === null) {
+      const reportedRole =
+        raw && typeof raw === "object" && "role" in raw && typeof raw.role === "string" ? raw.role : null;
+      if (reportedRole !== null && reportedRole !== expectedRole) {
+        workspaceCache.clearAll();
+        throw new LibraryApiError(
+          "Your workspace role changed in another tab. Reload to continue.",
+          409,
+          "role_mismatch",
+        );
+      }
+      throw new LibraryApiError("Could not read the creative library response.", 500);
     }
-    throw new LibraryApiError("Could not read the creative library response.", 500);
+    return parsed;
+  };
+  if (!scope) {
+    return runFetch(signal);
   }
-  return parsed;
+  return workspaceCache.fetch<LibraryResponse>({
+    scope,
+    key: url,
+    force,
+    signal,
+    fetcher: (fetchSignal) => runFetch(fetchSignal),
+  });
 }
 
 export async function createLibraryColumn(

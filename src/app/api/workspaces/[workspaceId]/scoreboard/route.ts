@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { loadOwnerScoreboard } from "@/lib/analytics/load";
 import { parseOwnerQuery } from "@/lib/analytics/query";
-import { analyticsRpcError, scoreboardSchema } from "@/lib/analytics/payloads";
-import { apiError, requireWorkspaceManager } from "@/lib/api/http";
+import { apiError, parseId, requireManager, requireUser } from "@/lib/api/http";
 
 /**
  * GET /api/workspaces/:workspaceId/scoreboard (Owner/Admin)
@@ -9,29 +9,32 @@ import { apiError, requireWorkspaceManager } from "@/lib/api/http";
  *     Team totals plus one weighted rollup per editor (scores, tier, rank,
  *     win rate, low-data flags), from the get_owner_scoreboard RPC. The RPC
  *     re-checks the role (42501 → 403).
+ *
+ * The role check and the RPC run at the same time to save a round trip. The
+ * check always answers first (outsider 404, editor 403), and the RPC refuses
+ * both itself.
  */
 
 type Context = { params: Promise<{ workspaceId: string }> };
 
 export async function GET(request: NextRequest, { params }: Context) {
-  const access = await requireWorkspaceManager((await params).workspaceId);
-  if (access.kind === "error") return access.response;
-  const { supabase, workspaceId } = access.ctx;
+  const auth = await requireUser();
+  if (auth.kind === "error") return auth.response;
+  const { supabase, userId } = auth;
+  const workspaceId = parseId((await params).workspaceId);
+  if (workspaceId === null) return apiError("not_found", "Workspace not found.");
 
   const query = parseOwnerQuery(request.nextUrl.searchParams);
-  if (query.kind === "error") return query.response;
-  const { from, to, productId, role } = query.query;
+  if (query.kind === "error") {
+    const manager = await requireManager({ supabase, userId, workspaceId });
+    return manager.kind === "error" ? manager.response : query.response;
+  }
 
-  const { data, error } = await supabase.rpc("get_owner_scoreboard", {
-    p_workspace_id: workspaceId,
-    p_date_from: from,
-    p_date_to: to,
-    ...(productId === null ? {} : { p_product_id: productId }),
-    ...(role === null ? {} : { p_role: role }),
-  });
-  if (error) return analyticsRpcError({ error, notFoundMessage: "Workspace not found.", audience: "owner" });
-
-  const scoreboard = scoreboardSchema.safeParse(data);
-  if (!scoreboard.success) return apiError("server_error", "The scoreboard could not be read.");
-  return NextResponse.json({ scoreboard: scoreboard.data });
+  const [manager, loaded] = await Promise.all([
+    requireManager({ supabase, userId, workspaceId }),
+    loadOwnerScoreboard({ supabase, workspaceId, query: query.query }),
+  ]);
+  if (manager.kind === "error") return manager.response;
+  if (loaded.kind === "error") return loaded.response;
+  return NextResponse.json({ scoreboard: loaded.scoreboard });
 }

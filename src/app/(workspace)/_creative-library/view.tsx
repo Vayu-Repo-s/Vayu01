@@ -20,6 +20,8 @@ import type { WorkspaceRole } from "@/lib/api/http";
 import { scheduleCancellable } from "@/lib/request-lifecycle";
 import { cn } from "@/lib/utils";
 import type { LibraryCellValue } from "@/lib/validation/creative-library";
+import { StreamedCacheSeeder } from "../_cache/stream-seeder";
+import { workspaceCache } from "../_cache/swr-cache";
 import { updatedWorkspaceId } from "../_manage/model";
 import { NativeSelect } from "../_manage/native-select";
 import { metricsUpdatedEvent } from "../shell";
@@ -27,14 +29,18 @@ import { clearAutoReloadGuard, createSelectionVerifier } from "../workspace-guar
 import {
   addStarterTagGroups,
   fetchCreativeLibrary,
+  getCachedCreativeLibrary,
+  getCachedCreativeLibraryEntry,
   LibraryApiError,
   saveLibraryCell,
+  seedCreativeLibrary,
   toggleAdTag,
 } from "./api";
 import { LibraryTable } from "./library-table";
 import { ManageColumnsDialog } from "./manage-columns-dialog";
 import { ManageTagsDialog } from "./manage-tags-dialog";
 import {
+  buildLibraryQueryString,
   customRangeError,
   defaultLibraryFilters,
   isManagerLibraryRole,
@@ -57,11 +63,13 @@ export function CreativeLibraryView({
   base,
   role,
   today,
+  initialLibraryPromise,
 }: {
   workspaceId: number;
   base: string;
   role: WorkspaceRole;
   today: string;
+  initialLibraryPromise?: Promise<LibraryResponse | null> | null;
 }) {
   const [filters, setFilters] = useState<LibraryFilterState>(() => defaultLibraryFilters(today));
   const [searchInput, setSearchInput] = useState("");
@@ -70,8 +78,12 @@ export function CreativeLibraryView({
   const [customTo, setCustomTo] = useState(today);
   const [customError, setCustomError] = useState<string | null>(null);
 
-  const [data, setData] = useState<LibraryResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<LibraryResponse | null>(() =>
+    getCachedCreativeLibrary({ base, filters, expectedRole: role }),
+  );
+  const [loading, setLoading] = useState(() =>
+    getCachedCreativeLibrary({ base, filters, expectedRole: role }) === null,
+  );
   const [loadError, setLoadError] = useState<string | null>(null);
   const [blockedTarget, setBlockedTarget] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<{ kind: "status" | "error"; text: string } | null>(null);
@@ -83,6 +95,7 @@ export function CreativeLibraryView({
   const trackedLibraryRef = useRef<number | null>(null);
   const reloadSeq = useRef(0);
   const filtersRef = useRef(filters);
+  const hasLoadedRef = useRef(data !== null);
   const reloadAbortRef = useRef<AbortController | null>(null);
   useEffect(() => {
     filtersRef.current = filters;
@@ -175,6 +188,7 @@ export function CreativeLibraryView({
   }, [searchInput, filters.search, trackFilterChange]);
 
   const applyLoadedLibrary = useCallback((next: LibraryResponse) => {
+    hasLoadedRef.current = true;
     setData(next);
     setLoadError(null);
     setBlockedTarget(null);
@@ -185,6 +199,26 @@ export function CreativeLibraryView({
       return { ...current, tagOptionIds: pruned, offset: 0 };
     });
   }, []);
+
+  const handleStreamedLibrary = useCallback(
+    (library: LibraryResponse) => {
+      const initialFilters = defaultLibraryFilters(today);
+      seedCreativeLibrary({
+        base,
+        filters: initialFilters,
+        expectedRole: role,
+        data: library,
+        ifAbsent: true,
+      });
+      if (
+        !hasLoadedRef.current &&
+        buildLibraryQueryString(filtersRef.current) === buildLibraryQueryString(initialFilters)
+      ) {
+        applyLoadedLibrary(library);
+      }
+    },
+    [base, role, today, applyLoadedLibrary],
+  );
 
   const reloadLibrary = useCallback(async (): Promise<LibraryResponse | null> => {
     reloadAbortRef.current?.abort();
@@ -199,6 +233,7 @@ export function CreativeLibraryView({
         filters: filtersRef.current,
         expectedRole: role,
         signal: controller.signal,
+        force: true,
       });
       if (seq !== reloadSeq.current || controller.signal.aborted) return null;
       applyLoadedLibrary(next);
@@ -218,10 +253,14 @@ export function CreativeLibraryView({
     }
   }, [base, role, applyLoadedLibrary, handlePossibleAuthError]);
 
-  // Fetch Creative Library data whenever filters change.
+  // Fetch Creative Library data whenever filters change (SWR: skip fetch on fresh cache hit).
   useEffect(() => {
     reloadAbortRef.current?.abort();
     const seq = ++reloadSeq.current;
+    const cached = getCachedCreativeLibraryEntry({ base, filters, expectedRole: role });
+    if (cached && !cached.stale) {
+      return;
+    }
     return scheduleCancellable(
       (signal) => fetchCreativeLibrary({ base, filters, expectedRole: role, signal }),
       {
@@ -247,6 +286,7 @@ export function CreativeLibraryView({
   useEffect(() => {
     function onMetricsUpdated(event: Event) {
       if (updatedWorkspaceId(event) !== workspaceId) return;
+      workspaceCache.invalidateWorkspace(workspaceId);
       void verifyWorkspaceSwitch().then((ok) => {
         if (ok) void reloadLibrary();
       });
@@ -420,6 +460,7 @@ export function CreativeLibraryView({
 
   return (
     <div className="mx-auto flex w-full max-w-[1600px] min-w-0 flex-col gap-4">
+      <StreamedCacheSeeder promise={initialLibraryPromise} onData={handleStreamedLibrary} />
       {/* Toolbar */}
       <section className="flex flex-col gap-3 rounded-xl border border-border bg-card p-3.5 sm:p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">

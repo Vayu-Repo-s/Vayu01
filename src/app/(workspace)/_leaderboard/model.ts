@@ -2,6 +2,7 @@ import type { LeaderboardCreative, LeaderboardEditor, WorkspaceLeaderboard } fro
 import { scheduleCancellable, startCancellable } from "@/lib/request-lifecycle";
 import { isHttpsUrl } from "@/lib/validation/https-url";
 import { filterError, roles, value } from "../_analytics/model";
+import { isAccessLossStatus, workspaceCache } from "../_cache/swr-cache";
 import { metricsUpdatedEvent } from "../shell";
 
 export type { LeaderboardCreative, LeaderboardEditor, WorkspaceLeaderboard };
@@ -187,17 +188,35 @@ class RequestError extends Error {}
 async function fetchLeaderboard(url: string, signal: AbortSignal): Promise<WorkspaceLeaderboard> {
   const response = await fetch(url, { signal, cache: "no-store" });
   const body = await response.json().catch(() => null);
-  if (!response.ok || !body?.leaderboard) throw new RequestError(leaderboardFailure(response.status));
+  if (!response.ok || !body?.leaderboard) {
+    if (isAccessLossStatus(response.status)) {
+      workspaceCache.clearAll();
+    }
+    throw new RequestError(leaderboardFailure(response.status));
+  }
   return body.leaderboard;
 }
 
 export function watchLeaderboard(workspace: number, url: string, setState: (state: LeaderboardState) => void) {
   let stopCurrent: (() => void) | undefined;
   let disposed = false;
+  const scope = workspaceCache.resolveScope(workspace);
 
-  function load(immediate: boolean) {
+  const cached = workspaceCache.get<WorkspaceLeaderboard>(scope, url);
+  if (cached) {
+    setState({ key: url, data: cached.data });
+  }
+
+  function load(immediate: boolean, force = false) {
     stopCurrent?.();
-    const run = (signal: AbortSignal) => fetchLeaderboard(url, signal);
+    const run = (signal: AbortSignal) =>
+      workspaceCache.fetch<WorkspaceLeaderboard>({
+        scope,
+        key: url,
+        force,
+        signal,
+        fetcher: (fetchSignal) => fetchLeaderboard(url, fetchSignal),
+      });
     const handlers = {
       onSuccess(data: WorkspaceLeaderboard) {
         if (!disposed) setState({ key: url, data });
@@ -211,9 +230,14 @@ export function watchLeaderboard(workspace: number, url: string, setState: (stat
     stopCurrent = immediate ? startCancellable(run, handlers) : scheduleCancellable(run, handlers);
   }
 
-  load(false);
+  if (!cached || cached.stale) {
+    load(false, false);
+  }
   function refresh(event: Event) {
-    if ((event as CustomEvent).detail?.workspaceId === workspace) load(true);
+    if ((event as CustomEvent).detail?.workspaceId === workspace) {
+      workspaceCache.invalidateWorkspace(workspace);
+      load(true, true);
+    }
   }
   window.addEventListener(metricsUpdatedEvent, refresh);
   return () => {

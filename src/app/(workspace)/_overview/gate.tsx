@@ -7,14 +7,18 @@ export async function OverviewGate() {
   const { supabase, id, role } = await currentWorkspace();
   if (role !== "owner" && role !== "admin") redirect("/my-performance");
 
-  let editorSpend: EditorSpendSummary | null = null;
-  if (supabase && typeof supabase.rpc === "function") {
-    const { data, error } = await supabase.rpc("get_editor_spend_summary", { p_workspace_id: id });
-    if (!error && data !== null && data !== undefined) {
-      const parsed = editorSpendSummarySchema.safeParse(data);
-      if (parsed.success) editorSpend = parsed.data;
-    }
-  }
+  // Start editor spend RPC without awaiting so Overview streams and begins
+  // client catalog/period loading immediately. Owner/Admin only.
+  const editorSpendPromise: Promise<EditorSpendSummary | null> =
+    supabase && typeof supabase.rpc === "function"
+      ? Promise.resolve(supabase.rpc("get_editor_spend_summary", { p_workspace_id: id }))
+          .then(({ data, error }) => {
+            if (error || data === null || data === undefined) return null;
+            const parsed = editorSpendSummarySchema.safeParse(data);
+            return parsed.success ? parsed.data : null;
+          })
+          .catch(() => null)
+      : Promise.resolve(null);
 
   const now = new Date();
   return (
@@ -23,7 +27,7 @@ export async function OverviewGate() {
       workspace={id}
       today={now.toISOString().slice(0, 10)}
       initialNowMs={now.getTime()}
-      editorSpend={editorSpend}
+      editorSpendPromise={editorSpendPromise}
     />
   );
 }

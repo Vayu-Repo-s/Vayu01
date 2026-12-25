@@ -1,5 +1,6 @@
 import { scheduleCancellable, startCancellable } from "@/lib/request-lifecycle";
 import type { MyPerformance } from "@/lib/analytics/payloads";
+import { isAccessLossStatus, workspaceCache } from "../_cache/swr-cache";
 import { metricsUpdatedEvent } from "../shell";
 import { filterError, filters, roles, value } from "../_analytics/model";
 
@@ -85,6 +86,9 @@ async function fetchMyPerformance(url: string, signal: AbortSignal): Promise<MyP
   const response = await fetch(url, { signal, cache: "no-store" });
   const body = await response.json().catch(() => null);
   if (!response.ok || !body?.performance) {
+    if (isAccessLossStatus(response.status)) {
+      workspaceCache.clearAll();
+    }
     throw new RequestError(myPerformanceFailure(response.status, body?.error?.reason));
   }
   return body.performance as MyPerformance;
@@ -97,10 +101,23 @@ export function watchMyPerformance(
 ) {
   let stopCurrent: (() => void) | undefined;
   let disposed = false;
+  const scope = workspaceCache.resolveScope(workspace);
 
-  function load(key: string, immediate: boolean) {
+  const cached = workspaceCache.get<MyPerformance>(scope, url);
+  if (cached) {
+    setState({ key: url, data: cached.data });
+  }
+
+  function load(key: string, immediate: boolean, force = false) {
     stopCurrent?.();
-    const run = (signal: AbortSignal) => fetchMyPerformance(key, signal);
+    const run = (signal: AbortSignal) =>
+      workspaceCache.fetch<MyPerformance>({
+        scope,
+        key,
+        force,
+        signal,
+        fetcher: (fetchSignal) => fetchMyPerformance(key, fetchSignal),
+      });
     const handlers = {
       onSuccess(data: MyPerformance) {
         if (!disposed) setState({ key, data });
@@ -120,9 +137,14 @@ export function watchMyPerformance(
       : scheduleCancellable(run, handlers);
   }
 
-  load(url, false);
+  if (!cached || cached.stale) {
+    load(url, false, false);
+  }
   function refresh(event: Event) {
-    if ((event as CustomEvent).detail?.workspaceId === workspace) load(url, true);
+    if ((event as CustomEvent).detail?.workspaceId === workspace) {
+      workspaceCache.invalidateWorkspace(workspace);
+      load(url, true, true);
+    }
   }
   window.addEventListener(metricsUpdatedEvent, refresh);
   return () => {

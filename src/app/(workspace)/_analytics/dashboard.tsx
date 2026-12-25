@@ -1,6 +1,6 @@
 "use client";
 import { FeedbackProvider } from "../_feedback/tags";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import Link from "next/link";
 import { useSearchParams, usePathname } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
@@ -9,6 +9,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription } from "@/components/ui/empty";
+import type { Scoreboard } from "@/lib/analytics/payloads";
+import { StreamedCacheSeeder } from "../_cache/stream-seeder";
+import { workspaceCache } from "../_cache/swr-cache";
 import { filters, filterError, roles, money, value, type Product } from "./model";
 import { shownBoard, withBoard } from "../_leaderboard/model";
 import { formatRangeCaption } from "../_overview/model";
@@ -118,10 +121,14 @@ export function Dashboard({
   workspace,
   editorId,
   today,
+  initialScoreboardPromise,
+  initialScoreboardUrl,
 }: {
   workspace: number;
   editorId?: string;
   today: string;
+  initialScoreboardPromise?: Promise<Scoreboard | null> | null;
+  initialScoreboardUrl?: string;
 }) {
   const params = useSearchParams();
   const query = filters(params, today);
@@ -143,12 +150,26 @@ export function Dashboard({
   boardQuery.delete("product_id");
   const backHref =
     "/leaderboard?" + (params.get("back") === "leaderboard" ? boardQuery : financialQuery);
-  const { meta, result, retry } = useData(
-    workspace,
-    issue ? null : (editorId ? "/editors/" + editorId + "/performance" : "/scoreboard") + "?" + query,
+  const reportPath = issue ? null : (editorId ? "/editors/" + editorId + "/performance" : "/scoreboard") + "?" + query;
+  const currentUrl = reportPath ? "/api/workspaces/" + workspace + reportPath : null;
+  const [streamedScoreboard, setStreamedScoreboard] = useState<{ url: string; scoreboard: Scoreboard } | null>(null);
+  const handleStreamedScoreboard = useCallback(
+    (scoreboard: Scoreboard) => {
+      if (!initialScoreboardUrl) return;
+      const scope = workspaceCache.resolveScope(workspace);
+      workspaceCache.seedIfAbsent(scope, initialScoreboardUrl, { scoreboard });
+      setStreamedScoreboard((prev) => (prev?.url === initialScoreboardUrl ? prev : { url: initialScoreboardUrl, scoreboard }));
+    },
+    [workspace, initialScoreboardUrl],
   );
+  const { meta, result, retry } = useData(workspace, reportPath);
   const data = result?.data;
-  const board = data && "scoreboard" in data ? data.scoreboard : null;
+  const board =
+    data && "scoreboard" in data
+      ? data.scoreboard
+      : !editorId && streamedScoreboard && streamedScoreboard.url === currentUrl
+        ? streamedScoreboard.scoreboard
+        : null;
   const detail = data && "performance" in data ? data.performance : null;
   const report = board ?? detail;
   const totals = board?.team_totals;
@@ -156,6 +177,9 @@ export function Dashboard({
   const context = { currency, role: report?.role ?? null, suffix, status: meta?.data?.status };
   return (
     <div className="mx-auto flex max-w-[1440px] flex-col gap-6">
+      {!editorId && (
+        <StreamedCacheSeeder promise={initialScoreboardPromise} onData={handleStreamedScoreboard} />
+      )}
       {editorId ? (
         <header className="flex flex-col gap-2">
           {fromOverview ? (

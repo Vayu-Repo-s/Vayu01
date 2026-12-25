@@ -1,3 +1,4 @@
+import { workspaceVerificationGate } from "../workspace-guard.model";
 import {
   WALKTHROUGH_STATUSES,
   WALKTHROUGH_STEPS,
@@ -206,6 +207,10 @@ export async function patchWalkthrough({
   signal?: AbortSignal;
 }): Promise<Walkthrough> {
   const validated = walkthroughPatchSchema(role).parse(patch);
+  const verified = await workspaceVerificationGate.waitUntilVerified(signal);
+  if (!verified) {
+    throw new WalkthroughApiError("Could not verify your active workspace. Reload to continue.", 409);
+  }
   const response = await fetch(`/api/workspaces/${workspaceId}/walkthrough`, {
     method: "PATCH",
     signal,

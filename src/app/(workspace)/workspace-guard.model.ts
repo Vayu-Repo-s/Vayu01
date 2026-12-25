@@ -12,6 +12,185 @@ const RELOAD_WINDOW_MS = 10_000;
 const MAX_RELOADS_IN_WINDOW = 2;
 export const SELECTION_VERIFY_TIMEOUT_MS = 8_000;
 export const PENDING_NAV_DEADLINE_MS = 10_000;
+export const WORKSPACE_SYNC_CHANNEL = "vayu.workspace-sync";
+export const WORKSPACE_SYNC_STORAGE_KEY = "vayu.workspace-sync-event";
+
+const workspaceSyncEventSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("workspace_switched"),
+    workspaceId: z.number().int().positive(),
+    role: z.enum(["owner", "admin", "editor"]),
+    destination: z.string().min(1),
+    nonce: z.string().min(1),
+  }),
+  z.object({
+    kind: z.literal("signed_out"),
+    nonce: z.string().min(1),
+  }),
+]);
+
+export type WorkspaceSyncEvent = z.infer<typeof workspaceSyncEventSchema>;
+
+type WorkspaceSyncInput =
+  | {
+      kind: "workspace_switched";
+      workspaceId: number;
+      role: WorkspaceRole;
+      destination: string;
+    }
+  | { kind: "signed_out" };
+
+function nextSyncNonce(): string {
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/**
+ * Broadcasts a workspace switch or sign-out to other tabs in the same browser
+ * via BroadcastChannel with a localStorage storage-event fallback.
+ */
+export function broadcastWorkspaceChange(input: WorkspaceSyncInput): void {
+  const event: WorkspaceSyncEvent = { ...input, nonce: nextSyncNonce() };
+  try {
+    if (typeof BroadcastChannel !== "undefined") {
+      const channel = new BroadcastChannel(WORKSPACE_SYNC_CHANNEL);
+      channel.postMessage(event);
+      channel.close();
+    }
+  } catch {
+    // Fall through to localStorage fallback.
+  }
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      window.localStorage.setItem(WORKSPACE_SYNC_STORAGE_KEY, JSON.stringify(event));
+    }
+  } catch {
+    // Ignore restricted storage contexts.
+  }
+}
+
+/**
+ * Subscribes to cross-tab workspace switches and sign-out events via both
+ * BroadcastChannel and localStorage `storage` events, deduplicating by nonce.
+ */
+export function subscribeWorkspaceChange(
+  onEvent: (event: WorkspaceSyncEvent) => void,
+): () => void {
+  const seen = new Set<string>();
+  const deliver = (raw: unknown) => {
+    const parsed = workspaceSyncEventSchema.safeParse(raw);
+    if (!parsed.success) return;
+    if (seen.has(parsed.data.nonce)) return;
+    seen.add(parsed.data.nonce);
+    if (seen.size > 50) {
+      const first = seen.values().next().value;
+      if (first !== undefined) seen.delete(first);
+    }
+    onEvent(parsed.data);
+  };
+
+  let channel: BroadcastChannel | null = null;
+  try {
+    if (typeof BroadcastChannel !== "undefined") {
+      channel = new BroadcastChannel(WORKSPACE_SYNC_CHANNEL);
+      channel.onmessage = (message) => deliver(message.data);
+    }
+  } catch {
+    channel = null;
+  }
+
+  const handleStorage = (event: StorageEvent) => {
+    if (event.key !== WORKSPACE_SYNC_STORAGE_KEY || !event.newValue) return;
+    try {
+      deliver(JSON.parse(event.newValue));
+    } catch {
+      // Ignore malformed storage payloads.
+    }
+  };
+  if (typeof window !== "undefined") {
+    window.addEventListener("storage", handleStorage);
+  }
+
+  return () => {
+    if (channel) {
+      channel.onmessage = null;
+      channel.close();
+    }
+    if (typeof window !== "undefined") {
+      window.removeEventListener("storage", handleStorage);
+    }
+  };
+}
+
+export type VerificationGateState = "verified" | "pending" | "blocked";
+
+/**
+ * Gates workspace mutations while non-blocking navigation verification is in
+ * flight so writes never execute against a mismatched or unverified workspace.
+ */
+export function createVerificationGate() {
+  let state: VerificationGateState = "verified";
+  let inflight: Promise<boolean> | null = null;
+  let seq = 0;
+
+  return {
+    getState(): VerificationGateState {
+      return state;
+    },
+    markPending(promise: Promise<boolean>): void {
+      const current = ++seq;
+      state = "pending";
+      const tracked = promise.then(
+        (ok) => {
+          if (seq === current) {
+            state = ok ? "verified" : "blocked";
+            inflight = null;
+          }
+          return ok;
+        },
+        () => {
+          if (seq === current) {
+            state = "blocked";
+            inflight = null;
+          }
+          return false;
+        },
+      );
+      inflight = tracked;
+    },
+    markVerified(): void {
+      seq += 1;
+      state = "verified";
+      inflight = null;
+    },
+    markBlocked(): void {
+      seq += 1;
+      state = "blocked";
+      inflight = null;
+    },
+    async waitUntilVerified(signal?: AbortSignal): Promise<boolean> {
+      if (signal?.aborted) return false;
+      if (state === "verified") return true;
+      if (state === "blocked" || !inflight) return false;
+      if (!signal) return inflight;
+      return new Promise<boolean>((resolve) => {
+        const onAbort = () => resolve(false);
+        signal.addEventListener("abort", onAbort, { once: true });
+        inflight!.then(
+          (ok) => {
+            signal.removeEventListener("abort", onAbort);
+            resolve(!signal.aborted && ok);
+          },
+          () => {
+            signal.removeEventListener("abort", onAbort);
+            resolve(false);
+          },
+        );
+      });
+    },
+  };
+}
+
+export const workspaceVerificationGate = createVerificationGate();
 
 const reloadGuardSchema = z.object({
   count: z.number().int().nonnegative(),

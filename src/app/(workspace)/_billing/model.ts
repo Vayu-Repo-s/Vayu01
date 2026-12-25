@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { workspaceVerificationGate } from "../workspace-guard.model";
 
 const access = z.enum(["full", "paused"]);
 const managerSchema = z.object({
@@ -99,6 +100,10 @@ export async function openPaymentPage(
   signal: AbortSignal,
 ): Promise<PaymentResult> {
   try {
+    const verified = await workspaceVerificationGate.waitUntilVerified(signal);
+    if (!verified) {
+      return { kind: "error", message: "Could not verify your active workspace. Reload to continue." };
+    }
     const response = await fetch(`/api/workspaces/${workspaceId}/billing/${action}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },

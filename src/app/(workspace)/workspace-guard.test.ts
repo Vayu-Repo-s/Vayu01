@@ -1,10 +1,17 @@
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  broadcastWorkspaceChange,
   claimAutoReloadSlot,
   clearAutoReloadGuard,
   createSelectionVerifier,
+  createVerificationGate,
   evaluateSelectionCheck,
   nextNavVerificationStatus,
+  subscribeWorkspaceChange,
+  WORKSPACE_SYNC_STORAGE_KEY,
+  type WorkspaceSyncEvent,
 } from "./workspace-guard.model";
 import {
   fetchWorkspacesList,
@@ -402,5 +409,118 @@ describe("createSelectionVerifier", () => {
       destination: "/login",
       mode: "replace",
     });
+  });
+});
+
+describe("cross-tab workspace sync & verification gate", () => {
+  it("broadcasts workspace switches across tabs via BroadcastChannel and localStorage fallback with deduplication", () => {
+    const channels = new Set<{ onmessage: ((ev: { data: unknown }) => void) | null }>();
+    class FakeBroadcastChannel {
+      onmessage: ((ev: { data: unknown }) => void) | null = null;
+      constructor() {
+        channels.add(this);
+      }
+      postMessage(data: unknown) {
+        for (const ch of channels) {
+          if (ch !== this) ch.onmessage?.({ data });
+        }
+      }
+      close() {
+        channels.delete(this);
+      }
+    }
+
+    const storageTarget = new EventTarget();
+    const localStorage = {
+      setItem: (key: string, value: string) => {
+        const event = new Event("storage") as StorageEvent;
+        Object.defineProperty(event, "key", { value: key });
+        Object.defineProperty(event, "newValue", { value });
+        storageTarget.dispatchEvent(event);
+      },
+    };
+
+    vi.stubGlobal("BroadcastChannel", FakeBroadcastChannel);
+    vi.stubGlobal("window", Object.assign(storageTarget, { localStorage }));
+
+    const received: WorkspaceSyncEvent[] = [];
+    const unsubscribe = subscribeWorkspaceChange((event) => received.push(event));
+
+    broadcastWorkspaceChange({
+      kind: "workspace_switched",
+      workspaceId: 28,
+      role: "editor",
+      destination: "/my-performance",
+    });
+
+    // Delivered once even though both BroadcastChannel and localStorage fired.
+    expect(received).toHaveLength(1);
+    expect(received[0]).toMatchObject({
+      kind: "workspace_switched",
+      workspaceId: 28,
+      role: "editor",
+      destination: "/my-performance",
+    });
+
+    // Ignores unrelated storage keys.
+    localStorage.setItem("other-key", JSON.stringify({ kind: "signed_out", nonce: "x" }));
+    expect(received).toHaveLength(1);
+
+    // Works via storage fallback even when BroadcastChannel is unavailable.
+    vi.stubGlobal("BroadcastChannel", undefined);
+    const fallbackReceived: WorkspaceSyncEvent[] = [];
+    const unsubFallback = subscribeWorkspaceChange((event) => fallbackReceived.push(event));
+    broadcastWorkspaceChange({ kind: "signed_out" });
+    expect(fallbackReceived).toHaveLength(1);
+    expect(fallbackReceived[0]?.kind).toBe("signed_out");
+    expect(WORKSPACE_SYNC_STORAGE_KEY).toBe("vayu.workspace-sync-event");
+
+    unsubscribe();
+    unsubFallback();
+  });
+
+  it("gates mutations while verification is pending and fails closed on mismatch or abort", async () => {
+    const gate = createVerificationGate();
+    expect(await gate.waitUntilVerified()).toBe(true);
+
+    let resolveCheck!: (ok: boolean) => void;
+    gate.markPending(new Promise<boolean>((resolve) => { resolveCheck = resolve; }));
+    expect(gate.getState()).toBe("pending");
+
+    const waiting = gate.waitUntilVerified();
+    const abortController = new AbortController();
+    const abortedWait = gate.waitUntilVerified(abortController.signal);
+    abortController.abort();
+    expect(await abortedWait).toBe(false);
+
+    resolveCheck(true);
+    expect(await waiting).toBe(true);
+    expect(gate.getState()).toBe("verified");
+
+    gate.markBlocked();
+    expect(await gate.waitUntilVerified()).toBe(false);
+  });
+
+  it("renders workspace pages non-blockingly on nav with zero Checking workspace… fallbacks", () => {
+    const shellSource = readFileSync(new URL("./shell.tsx", import.meta.url), "utf8");
+    expect(shellSource).not.toContain("Checking workspace…");
+    expect(shellSource).toContain("mismatchNavigating");
+    expect(shellSource).toContain("workspaceVerificationGate.markPending");
+    expect(shellSource).toContain("subscribeWorkspaceChange");
+
+    const root = path.resolve(process.cwd(), "src/app/(workspace)");
+    const tsxFiles: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (entry.name.endsWith(".tsx")) tsxFiles.push(full);
+      }
+    };
+    walk(root);
+    expect(tsxFiles.length).toBeGreaterThan(0);
+    for (const file of tsxFiles) {
+      expect(readFileSync(file, "utf8"), file).not.toContain("Checking workspace…");
+    }
   });
 });

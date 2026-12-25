@@ -1,6 +1,5 @@
 import { Suspense } from "react";
 import { isHttpsUrl } from "@/lib/validation/https-url";
-import { listMyWorkspaces } from "@/lib/workspaces/selection";
 import { LeaderboardPeriod } from "./_leaderboard/period";
 import { workspaceAvatar } from "./_manage/avatar";
 import { currentWorkspace } from "./membership";
@@ -31,20 +30,9 @@ function emailHandle(email: string | null): string | null {
 }
 
 async function Shell({ children }: { children: React.ReactNode }) {
-  const { supabase, id, role, userId } = await currentWorkspace();
-  const [{ data, error }, claimsResult, workspaceList] = await Promise.all([
-    supabase.from("workspaces").select("name").eq("id", id).single(),
-    supabase.auth.getClaims(),
-    listMyWorkspaces({ supabase, userId }),
-  ]);
-  if (error) throw new Error("Unable to open workspace.");
+  const { supabase, id, name, role, userId, claims, workspaces } = await currentWorkspace();
   const today = new Date().toISOString().slice(0, 10);
 
-  const claims = claimsResult.data?.claims;
-  const workspaces =
-    workspaceList.kind === "ok" && workspaceList.workspaces.length > 0
-      ? workspaceList.workspaces
-      : [{ id, name: data.name, role }];
   const email = typeof claims?.email === "string" ? claims.email : null;
   const rawMeta =
     claims &&
@@ -143,8 +131,9 @@ async function Shell({ children }: { children: React.ReactNode }) {
   return (
     <WorkspaceShell
       workspaceId={id}
-      workspaceName={data.name}
+      workspaceName={name}
       role={role}
+      userId={userId}
       workspaces={workspaces}
       profile={profile}
       roster={roster}

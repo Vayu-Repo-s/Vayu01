@@ -53,6 +53,7 @@ import {
   type WorkspacePath,
 } from "@/lib/workspaces/navigation";
 import { WorkspaceBilling, WorkspaceBillingNotice } from "./_billing/view";
+import { workspaceCache } from "./_cache/swr-cache";
 import { FeedbackDialog } from "./_feedback/feedback-dialog";
 import { WalkthroughBanner } from "./_walkthrough/walkthrough-banner";
 import {
@@ -65,10 +66,13 @@ import {
   type WalkthroughStep,
 } from "./_walkthrough/walkthrough.model";
 import {
+  broadcastWorkspaceChange,
   clearAutoReloadGuard,
   createSelectionVerifier,
   nextNavVerificationStatus,
   PENDING_NAV_DEADLINE_MS,
+  subscribeWorkspaceChange,
+  workspaceVerificationGate,
   type NavVerificationStatus,
   type SelectionVerificationOutcome,
 } from "./workspace-guard.model";
@@ -201,6 +205,7 @@ export function WorkspaceShell({
   workspaceId,
   workspaceName,
   role,
+  userId,
   workspaces,
   profile,
   roster,
@@ -211,6 +216,7 @@ export function WorkspaceShell({
   workspaceId: number;
   workspaceName: string;
   role: WorkspaceRole;
+  userId?: string;
   workspaces?: readonly WorkspaceSwitcherItem[];
   profile: SignedInProfile;
   roster: readonly SidebarRosterEditor[];
@@ -221,6 +227,10 @@ export function WorkspaceShell({
 }) {
   const pathname = usePathname() || (role === "editor" ? "/my-performance" : "/");
   const canManage = role === "owner" || role === "admin";
+  const cacheUserId = userId ?? profile.email ?? "signed-in";
+  if (typeof window !== "undefined") {
+    workspaceCache.setActiveScope({ userId: cacheUserId, workspaceId, role });
+  }
   const signOutFormRef = useRef<HTMLFormElement>(null);
   const trackedWorkspaceRef = useRef<number | null>(null);
   const walkthroughBusyRef = useRef(false);
@@ -234,6 +244,7 @@ export function WorkspaceShell({
   const [walkthroughBusy, setWalkthroughBusy] = useState(false);
   const [walkthroughError, setWalkthroughError] = useState<string | null>(null);
   const [staleReloadTarget, setStaleReloadTarget] = useState<string | null>(null);
+  const [mismatchNavigating, setMismatchNavigating] = useState(false);
   const [navState, setNavState] = useState<{
     path: string;
     status: NavVerificationStatus;
@@ -258,6 +269,7 @@ export function WorkspaceShell({
     (outcome: SelectionVerificationOutcome): boolean => {
       if (outcome.kind === "ignored") return false;
       if (outcome.kind === "unverified") {
+        workspaceVerificationGate.markBlocked();
         setNavState((prev) => {
           const next = nextNavVerificationStatus(prev.status, outcome);
           return next === prev.status ? prev : { path: prev.path, status: next };
@@ -265,6 +277,9 @@ export function WorkspaceShell({
         return false;
       }
       if (outcome.kind === "navigate") {
+        workspaceCache.clearAll();
+        workspaceVerificationGate.markBlocked();
+        setMismatchNavigating(true);
         if (outcome.mode === "replace") {
           window.location.replace(outcome.destination);
         } else {
@@ -273,10 +288,14 @@ export function WorkspaceShell({
         return false;
       }
       if (outcome.kind === "reload_blocked") {
+        workspaceCache.clearAll();
+        workspaceVerificationGate.markBlocked();
         setStaleReloadTarget(outcome.destination);
         return false;
       }
+      workspaceVerificationGate.markVerified();
       setStaleReloadTarget(null);
+      setMismatchNavigating(false);
       setNavState((prev) => {
         const next = nextNavVerificationStatus(prev.status, outcome);
         return next === prev.status ? prev : { path: prev.path, status: next };
@@ -306,23 +325,35 @@ export function WorkspaceShell({
   useEffect(() => {
     if (navState.status !== "pending") return;
     let active = true;
+    let resolveGate!: (ok: boolean) => void;
+    const gatePromise = new Promise<boolean>((resolve) => {
+      resolveGate = resolve;
+    });
+    workspaceVerificationGate.markPending(gatePromise);
+
     const deadlineTimer = window.setTimeout(() => {
       if (!active) return;
       verifier.abort();
+      resolveGate(false);
       setNavState((prev) =>
         prev.status === "pending" ? { path: prev.path, status: "unverified" } : prev,
       );
     }, PENDING_NAV_DEADLINE_MS);
     void verifier.verify({ force: true }).then((outcome) => {
-      if (!active) return;
+      if (!active) {
+        resolveGate(false);
+        return;
+      }
       if (outcome.kind !== "ignored") {
         window.clearTimeout(deadlineTimer);
       }
-      applySelectionOutcome(outcome);
+      const ok = applySelectionOutcome(outcome);
+      resolveGate(ok);
     });
     return () => {
       active = false;
       window.clearTimeout(deadlineTimer);
+      resolveGate(false);
     };
   }, [pathname, navState.status, verifier, applySelectionOutcome]);
 
@@ -338,16 +369,32 @@ export function WorkspaceShell({
         void verifySelection();
       }
     };
+    const unsubscribeSync = subscribeWorkspaceChange((event) => {
+      if (event.kind === "signed_out") {
+        workspaceCache.clearAll();
+        workspaceVerificationGate.markBlocked();
+        setMismatchNavigating(true);
+        window.location.replace("/login");
+        return;
+      }
+      if (event.workspaceId !== workspaceId || event.role !== role) {
+        workspaceCache.clearAll();
+        workspaceVerificationGate.markBlocked();
+        setMismatchNavigating(true);
+        void verifySelection({ force: true });
+      }
+    });
     window.addEventListener("focus", handleFocus);
     window.addEventListener("pageshow", handlePageShow);
     document.addEventListener("visibilitychange", handleVisibility);
     return () => {
+      unsubscribeSync();
       window.removeEventListener("focus", handleFocus);
       window.removeEventListener("pageshow", handlePageShow);
       document.removeEventListener("visibilitychange", handleVisibility);
       verifier.abort();
     };
-  }, [verifier, verifySelection]);
+  }, [workspaceId, role, verifier, verifySelection]);
   const sidebarWidth = useSyncExternalStore(
     subscribeSidebarPrefs,
     readSavedSidebarWidth,
@@ -712,6 +759,9 @@ export function WorkspaceShell({
                 <DashboardMenuItem
                   onSelect={(event) => {
                     event.preventDefault();
+                    workspaceCache.clearAll();
+                    workspaceVerificationGate.markBlocked();
+                    broadcastWorkspaceChange({ kind: "signed_out" });
                     signOutFormRef.current?.requestSubmit();
                   }}
                   className="text-(--obsidian-dashboard-shell-danger) data-[highlighted]:text-(--obsidian-dashboard-shell-danger)"
@@ -747,9 +797,9 @@ export function WorkspaceShell({
                 Reload workspace
               </button>
             </div>
-          ) : navState.status === "pending" ? (
+          ) : mismatchNavigating ? (
             <p role="status" className="p-6 text-sm text-muted-foreground">
-              Checking workspace…
+              Switching workspace…
             </p>
           ) : navState.status === "unverified" ? (
             <div
@@ -856,6 +906,7 @@ export function SyncStatus({
           tick();
           const dispatchAndRefresh = () => {
             if (!active) return;
+            workspaceCache.invalidateWorkspace(id);
             window.dispatchEvent(
               new CustomEvent(metricsUpdatedEvent, {
                 detail: { workspaceId: id },

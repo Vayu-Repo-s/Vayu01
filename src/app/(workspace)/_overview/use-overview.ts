@@ -5,6 +5,7 @@ import { scheduleCancellable, startCancellable } from "@/lib/request-lifecycle";
 import { createClient } from "@/lib/supabase/client";
 import type { Database } from "@/lib/supabase/database.types";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { workspaceCache } from "../_cache/swr-cache";
 import { metricsUpdatedEvent } from "../shell";
 import {
   clientScoreboardSchema,
@@ -152,7 +153,10 @@ export async function loadOverviewCatalog(
 }
 
 function mapRpcError(error: { code?: string; hint?: string; message?: string }): string {
-  if (error.code === "42501") return failure(403);
+  if (error.code === "42501") {
+    workspaceCache.clearAll();
+    return failure(403);
+  }
   if (error.code === "22023") {
     if (error.hint === "mixed_currencies" || error.hint === "unknown_currency") {
       return failure(422, error.hint);
@@ -236,20 +240,45 @@ function isWorkspaceMetricsEvent(event: Event, workspaceId: number): boolean {
   );
 }
 
+export function overviewCatalogCacheKey(workspaceId: number): string {
+  return `overview:catalog:${workspaceId}`;
+}
+
+export function overviewPeriodCacheKey(
+  workspaceId: number,
+  from: string,
+  to: string,
+  productId: number | null,
+): string {
+  return `overview:period:${workspaceId}:${from}:${to}:${productId ?? "all"}`;
+}
+
 export function watchOverviewPeriod(args: {
   client: BrowserClient;
   workspaceId: number;
   key: string;
+  cacheKey?: string;
   from: string;
   to: string;
   prevFrom: string;
   productId: number | null;
   skipMetrics: boolean;
+  force?: boolean;
   onState: (state: PeriodState) => void;
   onRealtimeBump?: () => void;
 }): () => void {
   let stopCurrent: (() => void) | undefined;
   let disposed = false;
+  const scope = workspaceCache.resolveScope(args.workspaceId);
+  const resolvedCacheKey =
+    args.cacheKey ?? overviewPeriodCacheKey(args.workspaceId, args.from, args.to, args.productId);
+
+  const cached = !args.force
+    ? workspaceCache.get<OverviewPeriodPayload>(scope, resolvedCacheKey)
+    : null;
+  if (cached) {
+    args.onState({ kind: "ready", key: args.key, payload: cached.data });
+  }
 
   const handlers = {
     onSuccess(payload: OverviewPeriodPayload) {
@@ -265,19 +294,28 @@ export function watchOverviewPeriod(args: {
     },
   };
 
-  function run(immediate: boolean) {
+  function run(immediate: boolean, force: boolean, showLoading: boolean) {
     stopCurrent?.();
     const load = (signal: AbortSignal) => {
-      args.onState({ kind: "loading", key: args.key });
-      return loadOverviewPeriod({
-        client: args.client,
-        workspaceId: args.workspaceId,
-        from: args.from,
-        to: args.to,
-        prevFrom: args.prevFrom,
-        productId: args.productId,
-        skipMetrics: args.skipMetrics,
+      if (showLoading) {
+        args.onState({ kind: "loading", key: args.key });
+      }
+      return workspaceCache.fetch<OverviewPeriodPayload>({
+        scope,
+        key: resolvedCacheKey,
+        force,
         signal,
+        fetcher: (fetchSignal) =>
+          loadOverviewPeriod({
+            client: args.client,
+            workspaceId: args.workspaceId,
+            from: args.from,
+            to: args.to,
+            prevFrom: args.prevFrom,
+            productId: args.productId,
+            skipMetrics: args.skipMetrics,
+            signal: fetchSignal,
+          }),
       });
     };
     stopCurrent = immediate
@@ -285,14 +323,17 @@ export function watchOverviewPeriod(args: {
       : scheduleCancellable(load, handlers);
   }
 
-  run(false);
+  if (!cached || cached.stale || args.force) {
+    run(false, Boolean(args.force), !cached);
+  }
 
   function handleRealtime(event: Event) {
     if (!isWorkspaceMetricsEvent(event, args.workspaceId)) return;
+    workspaceCache.invalidateWorkspace(args.workspaceId);
     if (args.onRealtimeBump) {
       args.onRealtimeBump();
     } else {
-      run(true);
+      run(true, true, false);
     }
   }
 
@@ -313,19 +354,48 @@ export function useOverviewData(args: {
   enabled: boolean;
 }) {
   const [attempt, setAttempt] = useState(0);
-  const [catalogState, setCatalogState] = useState<CatalogState>({ kind: "loading" });
-  const [periodState, setPeriodState] = useState<PeriodState>({ kind: "loading", key: "" });
+  const catalogCacheKey = overviewCatalogCacheKey(args.workspaceId);
+  const periodCacheKey = overviewPeriodCacheKey(args.workspaceId, args.from, args.to, args.productId);
+  const periodKey = `${args.workspaceId}:${args.from}:${args.to}:${args.productId ?? "all"}:${attempt}`;
+
+  const [catalogState, setCatalogState] = useState<CatalogState>(() => {
+    const scope = workspaceCache.resolveScope(args.workspaceId);
+    const cached = workspaceCache.get<OverviewCatalog>(scope, catalogCacheKey);
+    return cached
+      ? { kind: "ready", workspaceId: args.workspaceId, catalog: cached.data }
+      : { kind: "loading" };
+  });
+  const [periodState, setPeriodState] = useState<PeriodState>(() => {
+    const scope = workspaceCache.resolveScope(args.workspaceId);
+    const cached = workspaceCache.get<OverviewPeriodPayload>(scope, periodCacheKey);
+    return cached
+      ? { kind: "ready", key: periodKey, payload: cached.data }
+      : { kind: "loading", key: "" };
+  });
 
   const bump = useCallback(() => {
+    workspaceCache.invalidateWorkspace(args.workspaceId);
     // Wait for refreshed assignments before starting the new period request.
     setCatalogState({ kind: "loading" });
     setAttempt((n) => n + 1);
-  }, []);
+  }, [args.workspaceId]);
 
   useEffect(() => {
+    const scope = workspaceCache.resolveScope(args.workspaceId);
+    if (attempt === 0) {
+      const cached = workspaceCache.get<OverviewCatalog>(scope, catalogCacheKey);
+      if (cached && !cached.stale) return;
+    }
     const client = createClient();
     return scheduleCancellable(
-      (signal) => loadOverviewCatalog(client, args.workspaceId, signal),
+      (signal) =>
+        workspaceCache.fetch<OverviewCatalog>({
+          scope,
+          key: catalogCacheKey,
+          force: attempt > 0,
+          signal,
+          fetcher: (fetchSignal) => loadOverviewCatalog(client, args.workspaceId, fetchSignal),
+        }),
       {
         onSuccess(catalog) {
           setCatalogState({ kind: "ready", workspaceId: args.workspaceId, catalog });
@@ -336,7 +406,7 @@ export function useOverviewData(args: {
         },
       },
     );
-  }, [args.workspaceId, attempt]);
+  }, [args.workspaceId, catalogCacheKey, attempt]);
 
   const catalog =
     catalogState.kind === "ready" && catalogState.workspaceId === args.workspaceId
@@ -348,8 +418,6 @@ export function useOverviewData(args: {
     args.productId !== null &&
     !catalog.assignments.some((a) => a.product_id === args.productId && a.ad_id !== null);
 
-  const periodKey = `${args.workspaceId}:${args.from}:${args.to}:${args.productId ?? "all"}:${attempt}`;
-
   useEffect(() => {
     if (!args.enabled || catalogState.kind === "error") return;
     if (catalogState.kind !== "ready" || catalogState.workspaceId !== args.workspaceId) return;
@@ -358,11 +426,13 @@ export function useOverviewData(args: {
       client,
       workspaceId: args.workspaceId,
       key: periodKey,
+      cacheKey: periodCacheKey,
       from: args.from,
       to: args.to,
       prevFrom: args.prevFrom,
       productId: args.productId,
       skipMetrics,
+      force: attempt > 0,
       onState: setPeriodState,
       onRealtimeBump: bump,
     });
@@ -375,6 +445,8 @@ export function useOverviewData(args: {
     args.productId,
     skipMetrics,
     periodKey,
+    periodCacheKey,
+    attempt,
     catalogState,
     bump,
   ]);

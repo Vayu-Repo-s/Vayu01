@@ -16,6 +16,8 @@ import {
 import type { WorkspaceRole } from "@/lib/api/http";
 import { beginRequest, type ActiveRequest } from "@/lib/request-lifecycle";
 import { workspaceRoleLabel } from "@/lib/workspaces/navigation";
+import { workspaceCache } from "./_cache/swr-cache";
+import { broadcastWorkspaceChange } from "./workspace-guard.model";
 import {
   fetchWorkspacesList,
   shouldSwitchWorkspace,
@@ -127,11 +129,20 @@ export function WorkspaceSwitcher({
       request.finish();
 
       if (result.kind === "unauthorized") {
+        workspaceCache.clearAll();
+        broadcastWorkspaceChange({ kind: "signed_out" });
         window.location.replace("/login");
         return;
       }
 
       if (result.kind === "ok") {
+        workspaceCache.clearAll();
+        broadcastWorkspaceChange({
+          kind: "workspace_switched",
+          workspaceId: result.workspaceId,
+          role: result.role,
+          destination: result.destination,
+        });
         // Full navigation clears all client state and Realtime channels of the previous workspace.
         window.location.assign(result.destination);
         return;
