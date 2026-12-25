@@ -503,6 +503,11 @@ describe("workspace settings", () => {
     matrix_split_score: 70,
     tier_excellent_score: 80,
     tier_strong_score: 65,
+    editor_count_estimate: null,
+    monthly_editor_spend: null,
+    editor_spend_currency: null,
+    formula_feedback: null,
+    onboarding_completed_at: null,
     updated_at: "2026-12-18T00:00:00Z",
     updated_by: null,
   };
@@ -553,6 +558,41 @@ describe("workspace settings", () => {
     const patch = { w_creative_roas: 0.4, w_creative_win_rate: 0.2, win_rule: "cpa", target_cpa: 450 };
     expect((await settings.PATCH(request("PATCH", "/x/settings", patch), ws())).status).toBe(200);
     expect(writes(user)).toEqual([expect.objectContaining({ op: "update", payload: patch })]);
+  });
+
+  it("saves the onboarding answers next to the targets", async () => {
+    const user = signIn({ handle });
+    const team = { editor_count_estimate: 4, monthly_editor_spend: 2400, editor_spend_currency: "USD" };
+    expect((await settings.PATCH(request("PATCH", "/x/settings", team), ws())).status).toBe(200);
+    const targets = {
+      target_roas: 3,
+      target_hook_rate_pct: 35,
+      target_hold_rate_pct: 28,
+      formula_feedback: "Hook = 2s views",
+      onboarding_completed_at: "2026-12-25T10:00:00.000Z",
+    };
+    expect((await settings.PATCH(request("PATCH", "/x/settings", targets), ws())).status).toBe(200);
+    expect(writes(user)).toEqual([
+      expect.objectContaining({ op: "update", payload: team }),
+      expect.objectContaining({ op: "update", payload: targets }),
+    ]);
+  });
+
+  it("422s an editor spend without a currency, without writing", async () => {
+    const user = signIn({ handle });
+    const response = await settings.PATCH(request("PATCH", "/x/settings", { monthly_editor_spend: 2400 }), ws());
+    expect(response.status).toBe(422);
+    const body: { error: { issues: { path: string }[] } } = await response.json();
+    expect(body.error.issues.map((issue) => issue.path)).toEqual(["editor_spend_currency"]);
+    expect(writes(user)).toEqual([]);
+  });
+
+  it("never reads or writes the editor spend for an editor", async () => {
+    const user = signIn({ handle, role: "editor" });
+    expect((await settings.GET(request("GET", "/x/settings"), ws())).status).toBe(403);
+    const patch = { monthly_editor_spend: 1, editor_spend_currency: "USD" };
+    expect((await settings.PATCH(request("PATCH", "/x/settings", patch), ws())).status).toBe(403);
+    expect(user.calls.filter((c) => c.table === "workspace_settings")).toEqual([]);
   });
 
   it("400s unknown keys and out-of-range values; 422s a DB check race", async () => {

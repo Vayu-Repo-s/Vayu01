@@ -6,12 +6,18 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { beginRequest, type ActiveRequest } from "@/lib/request-lifecycle";
 
-export async function submitWorkspace(
+export type CreateWorkspaceResult =
+  | { kind: "ok"; workspaceId: number }
+  | { kind: "error"; message: string };
+
+export async function createWorkspace(
   name: string,
   signal: AbortSignal,
   onBillingRequired?: () => void,
-) {
-  if (!name || name.length > 120) return "Enter a workspace name of 1 to 120 characters.";
+): Promise<CreateWorkspaceResult> {
+  if (!name || name.length > 120) {
+    return { kind: "error", message: "Enter a workspace name of 1 to 120 characters." };
+  }
   try {
     const response = await fetch("/api/workspaces", {
       method: "POST",
@@ -19,19 +25,38 @@ export async function submitWorkspace(
       body: JSON.stringify({ name }),
       signal,
     });
-    if (response.status === 201) return null;
+    if (response.status === 201) {
+      const payload = (await response.json().catch(() => null)) as { workspace_id?: unknown } | null;
+      const workspaceId = payload?.workspace_id;
+      if (typeof workspaceId === "number" && Number.isInteger(workspaceId) && workspaceId > 0) {
+        return { kind: "ok", workspaceId };
+      }
+      return { kind: "error", message: "Could not read the created workspace. Please refresh and try again." };
+    }
     const { error } = await response.json().catch(() => ({}));
     if (response.status === 402 && error?.code === "billing_required") {
       onBillingRequired?.();
-      return "Your free trial or plan has ended. Subscribe from your existing workspace to add another.";
+      return {
+        kind: "error",
+        message: "Your free trial or plan has ended. Subscribe from your existing workspace to add another.",
+      };
     }
     if (response.status === 403 && error?.reason === "email_unconfirmed") {
-      return "Confirm your email address, then try again.";
+      return { kind: "error", message: "Confirm your email address, then try again." };
     }
-    return "Could not create your workspace. Please try again.";
+    return { kind: "error", message: "Could not create your workspace. Please try again." };
   } catch {
-    return "Could not reach the server. Check your connection and try again.";
+    return { kind: "error", message: "Could not reach the server. Check your connection and try again." };
   }
+}
+
+export async function submitWorkspace(
+  name: string,
+  signal: AbortSignal,
+  onBillingRequired?: () => void,
+) {
+  const result = await createWorkspace(name, signal, onBillingRequired);
+  return result.kind === "ok" ? null : result.message;
 }
 
 export function SelfServeForm({ className, onBillingRequired, inputRef }: {

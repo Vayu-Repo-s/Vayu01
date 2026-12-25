@@ -69,6 +69,12 @@ type Summary = {
 
 type SettingsTab = "accounts" | "csv" | "scoring";
 
+export function resolveSettingsTab(raw: string | null): SettingsTab {
+  if (raw === "csv") return "csv";
+  if (raw === "scoring") return "scoring";
+  return "accounts";
+}
+
 export function connectionProviderOf(
   a: Pick<Account, "provider" | "mode" | "has_token">,
 ): MetaConnectionProvider {
@@ -165,7 +171,15 @@ export function Setup({ workspace, base, role }: { workspace: number; base: stri
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const [tab, setTab] = useState<SettingsTab>("accounts");
+  const urlTabParam = searchParams.get("tab");
+  const [tab, setTab] = useState<SettingsTab>(() => resolveSettingsTab(urlTabParam));
+  const [prevUrlTabParam, setPrevUrlTabParam] = useState(urlTabParam);
+  if (urlTabParam !== prevUrlTabParam) {
+    setPrevUrlTabParam(urlTabParam);
+    if (urlTabParam !== null) {
+      setTab(resolveSettingsTab(urlTabParam));
+    }
+  }
   const accounts = useResource<{
     connections: Account[];
     zernio_enabled?: boolean;
@@ -1288,6 +1302,8 @@ const sampleMinimumLabels: Record<
   min_qualified_videos_for_tier: "Minimum qualified videos for tier",
 };
 
+const EDITOR_SPEND_CURRENCIES = ["USD", "INR", "EUR", "GBP", "AUD", "CAD"] as const;
+
 function ScoringForm({
   settings,
   busy,
@@ -1300,6 +1316,11 @@ function ScoringForm({
   onSubmit: (formData: FormData) => void;
 }) {
   const [rule, setRule] = useState(settings.win_rule);
+  const [spendCurrency, setSpendCurrency] = useState(settings.editor_spend_currency ?? "");
+  const currencyOptions =
+    spendCurrency && !EDITOR_SPEND_CURRENCIES.includes(spendCurrency as (typeof EDITOR_SPEND_CURRENCIES)[number])
+      ? [spendCurrency, ...EDITOR_SPEND_CURRENCIES]
+      : [...EDITOR_SPEND_CURRENCIES];
   return (
     <form
       method="post"
@@ -1411,6 +1432,50 @@ function ScoringForm({
                 defaultValue={settings[key as keyof EditableSettings] ?? ""}
               />
             ))}
+          </div>
+        </fieldset>
+
+        <fieldset disabled={busy} className="min-w-0 p-5 sm:p-6">
+          <legend className="text-sm font-semibold">Team &amp; editor spend</legend>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Private to Owners and Admins. Used for the 30-day Cost per Winning Ad card on Overview.
+          </p>
+          <div className="mt-4 grid gap-4 sm:grid-cols-3">
+            <Control
+              label="Editors (optional)"
+              name="editor_count_estimate"
+              type="number"
+              min={0}
+              max={10000}
+              step={1}
+              placeholder="e.g. 4"
+              defaultValue={settings.editor_count_estimate ?? ""}
+            />
+            <Control
+              label="Monthly editor spend (optional)"
+              name="monthly_editor_spend"
+              type="number"
+              min={0}
+              step="0.01"
+              placeholder="e.g. 6000"
+              defaultValue={settings.monthly_editor_spend ?? ""}
+            />
+            <Control label="Spend currency">
+              <NativeSelect
+                wrapperClassName="w-full"
+                className={selectClass}
+                name="editor_spend_currency"
+                value={spendCurrency}
+                onChange={(event) => setSpendCurrency(event.target.value)}
+              >
+                <option value="">Not set</option>
+                {currencyOptions.map((code) => (
+                  <option key={code} value={code}>
+                    {code}
+                  </option>
+                ))}
+              </NativeSelect>
+            </Control>
           </div>
         </fieldset>
       </div>

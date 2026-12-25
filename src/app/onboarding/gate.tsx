@@ -1,46 +1,73 @@
-import { AccessCard, SignOut } from "@/components/access";
-import { Button } from "@/components/ui/button";
 import { io } from "next/cache";
-import Link from "next/link";
 import { redirect } from "next/navigation";
 import { isBillingEnabled } from "@/lib/billing/config";
 import { createClient } from "@/lib/supabase/server";
 import { listMyMemberships } from "@/lib/workspaces/membership";
-import { SelfServeForm } from "./self-serve";
+import { DEFAULT_ONBOARDING_TARGETS, type OnboardingDraft } from "./onboarding.types";
+import { OnboardingWizard } from "./wizard";
 
-/** Users who already have a workspace skip onboarding; everyone else may create one or join a team. */
+/**
+ * Users with 0 workspaces start at Step 1; Owner/Admin users whose workspace
+ * still has `onboarding_completed_at IS NULL` resume at Step 2; everyone else
+ * goes straight home.
+ */
 export async function OnboardingGate() {
   const supabase = await createClient();
   const { data } = await supabase.auth.getClaims();
   const userId = data?.claims.sub;
   if (typeof userId !== "string") redirect("/login?next=/onboarding");
+
+  const email = typeof data?.claims.email === "string" ? data.claims.email : undefined;
   const memberships = await listMyMemberships(supabase, userId);
-  if (memberships.length > 0) redirect("/");
+
+  if (memberships.length > 0) {
+    const managerWorkspaceIds = memberships
+      .filter((membership) => membership.role === "owner" || membership.role === "admin")
+      .map((membership) => membership.workspace_id);
+    if (managerWorkspaceIds.length === 0) redirect("/");
+
+    const { data: openRows, error } = await supabase
+      .from("workspace_settings")
+      .select(
+        "workspace_id, editor_count_estimate, monthly_editor_spend, editor_spend_currency, target_roas, breakeven_roas, target_hook_rate_pct, target_hold_rate_pct, formula_feedback",
+      )
+      .in("workspace_id", managerWorkspaceIds)
+      .is("onboarding_completed_at", null)
+      .order("workspace_id", { ascending: true })
+      .limit(1);
+
+    const openRow = !error ? openRows?.[0] : undefined;
+    if (!openRow) redirect("/");
+
+    const initialDraft: OnboardingDraft = {
+      editor_count_estimate: openRow.editor_count_estimate,
+      monthly_editor_spend: openRow.monthly_editor_spend,
+      editor_spend_currency: openRow.editor_spend_currency ?? "USD",
+      target_roas: openRow.target_roas ?? DEFAULT_ONBOARDING_TARGETS.target_roas,
+      breakeven_roas: openRow.breakeven_roas ?? DEFAULT_ONBOARDING_TARGETS.breakeven_roas,
+      target_hook_rate_pct: openRow.target_hook_rate_pct ?? DEFAULT_ONBOARDING_TARGETS.target_hook_rate_pct,
+      target_hold_rate_pct: openRow.target_hold_rate_pct ?? DEFAULT_ONBOARDING_TARGETS.target_hold_rate_pct,
+      formula_feedback: openRow.formula_feedback,
+    };
+
+    return (
+      <OnboardingWizard
+        initialStep={2}
+        initialWorkspaceId={openRow.workspace_id}
+        initialDraft={initialDraft}
+        billingEnabled={false}
+        email={email}
+      />
+    );
+  }
 
   // BILLING_ENABLED is read on each request, not at build time.
   await io();
   return (
-    <AccessCard
-      title="Create your workspace"
-      description={
-        isBillingEnabled()
-          ? "New accounts start with a 3-day free trial — no credit card required."
-          : "Name it after your brand or team. You can invite Admins, Editors, and Interns next."
-      }
-    >
-      <SelfServeForm className="mb-6" />
-      <div className="flex flex-col gap-3">
-        <Button asChild variant="outline" className="w-full">
-          <Link href="/join">Have an admin code? Join workspace</Link>
-        </Button>
-        <Button asChild variant="outline" className="w-full">
-          <Link href="/invite">Open an invitation</Link>
-        </Button>
-      </div>
-      <div className="mt-6 flex items-center justify-between gap-2 text-xs text-muted-foreground">
-        <span className="truncate">{data?.claims.email}</span>
-        <SignOut />
-      </div>
-    </AccessCard>
+    <OnboardingWizard
+      initialStep={1}
+      billingEnabled={isBillingEnabled()}
+      email={email}
+    />
   );
 }

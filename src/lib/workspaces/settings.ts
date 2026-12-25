@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { currencyCodeSchema } from "@/lib/validation/editor-spend";
 import { pgNumeric, thousandths, type FieldIssue } from "./numeric";
 
 /**
@@ -14,6 +15,18 @@ const nonNegative = (precision: number, scale: number) =>
 const weight = pgNumeric({ precision: 4, scale: 3 }).refine((v) => v >= 0 && v <= 1, "must be between 0 and 1");
 const score = pgNumeric({ precision: 5, scale: 2 }).refine((v) => v >= 0 && v <= 100, "must be between 0 and 100");
 const count = z.number().int().min(0).max(2_147_483_647);
+
+export const FORMULA_FEEDBACK_MAX = 500;
+// Tabs and line breaks are fine; other control characters aren't.
+const UNWANTED_CONTROL = /[^\P{Cc}\t\n\r]/u;
+
+/** Free text, counted in characters as Postgres does. Blank means no note. */
+const formulaFeedback = z
+  .string()
+  .trim()
+  .refine((value) => [...value].length <= FORMULA_FEEDBACK_MAX, `Write at most ${FORMULA_FEEDBACK_MAX} characters.`)
+  .refine((value) => !UNWANTED_CONTROL.test(value), "The note contains characters that can't be saved.")
+  .transform((value) => (value === "" ? null : value));
 
 export const CREATIVE_WEIGHTS = [
   "w_creative_roas",
@@ -72,6 +85,16 @@ export const settingsFieldsSchema = z.strictObject({
   matrix_split_score: score,
   tier_excellent_score: score,
   tier_strong_score: score,
+
+  /** Onboarding answers. Owner/Admin only, like the whole row. */
+  editor_count_estimate: z.number().int().min(0).max(10_000).nullable(),
+  /** Per month, in `editor_spend_currency`. */
+  monthly_editor_spend: nonNegative(14, 2).nullable(),
+  editor_spend_currency: currencyCodeSchema.nullable(),
+  /** The Owner's own Hook/Hold formula, as a note: no calculation reads it. */
+  formula_feedback: formulaFeedback.nullable(),
+  /** NULL while onboarding is open. */
+  onboarding_completed_at: z.iso.datetime({ offset: true }).nullable(),
 });
 
 /** Every editable column, as stored. */
@@ -88,7 +111,7 @@ export type SettingsPatch = z.infer<typeof settingsPatchSchema>;
 export const storedSettingsSchema = z.object(settingsFieldsSchema.shape);
 
 export const SETTINGS_COLUMNS =
-  "workspace_id, purchase_action_type, attribution_setting, attribution_settling_days, win_unit_mode, win_rule, target_cpa, min_purchases_for_win, min_spend_qualified, min_impressions_hook, min_3s_views_hold, min_qualified_videos_for_tier, breakeven_roas, target_roas, target_hook_rate_pct, target_hold_rate_pct, target_outbound_ctr_pct, target_win_rate_pct, target_avg_revisions, target_response_hours, target_creation_hours, target_revision_hours, w_creative_roas, w_creative_win_rate, w_creative_hook_rate, w_creative_hold_rate, w_creative_outbound_ctr, w_ops_creation_time, w_ops_revisions, w_ops_revision_time, w_ops_response_time, creative_weight, operations_weight, volume_weight, target_weekly_approved_videos, matrix_split_score, tier_excellent_score, tier_strong_score, updated_at, updated_by";
+  "workspace_id, purchase_action_type, attribution_setting, attribution_settling_days, win_unit_mode, win_rule, target_cpa, min_purchases_for_win, min_spend_qualified, min_impressions_hook, min_3s_views_hold, min_qualified_videos_for_tier, breakeven_roas, target_roas, target_hook_rate_pct, target_hold_rate_pct, target_outbound_ctr_pct, target_win_rate_pct, target_avg_revisions, target_response_hours, target_creation_hours, target_revision_hours, w_creative_roas, w_creative_win_rate, w_creative_hook_rate, w_creative_hold_rate, w_creative_outbound_ctr, w_ops_creation_time, w_ops_revisions, w_ops_revision_time, w_ops_response_time, creative_weight, operations_weight, volume_weight, target_weekly_approved_videos, matrix_split_score, tier_excellent_score, tier_strong_score, editor_count_estimate, monthly_editor_spend, editor_spend_currency, formula_feedback, onboarding_completed_at, updated_at, updated_by";
 
 function sumIssue(row: EditableSettings, keys: readonly (keyof EditableSettings)[], label: string): FieldIssue[] {
   const total = keys.reduce((sum, key) => {
@@ -121,6 +144,9 @@ export function validateSettings(row: EditableSettings): FieldIssue[] {
   }
   if (row.win_rule === "min_purchases" && row.min_purchases_for_win === null) {
     issues.push({ path: "min_purchases_for_win", message: 'Set min_purchases_for_win when win_rule is "min_purchases".' });
+  }
+  if (row.monthly_editor_spend !== null && row.editor_spend_currency === null) {
+    issues.push({ path: "editor_spend_currency", message: "Choose the currency of the monthly editor spend." });
   }
   return issues;
 }

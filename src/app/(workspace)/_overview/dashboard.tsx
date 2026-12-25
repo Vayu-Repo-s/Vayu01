@@ -31,6 +31,8 @@ import { Input } from "@/components/ui/input";
 import "@/components/block/analytics-dashboard.css";
 import { DashboardButton } from "@/components/block/dashboard-shell";
 import { cn } from "@/lib/utils";
+import type { EditorSpendSummary } from "@/lib/validation/editor-spend";
+import { EditorSpendCard } from "./editor-spend-card";
 import {
   bucketChartSeries,
   buildCreativeUnits,
@@ -129,6 +131,8 @@ export type OverviewViewProps = {
   products: OverviewCatalog["products"];
   /** Null while loading or after a failure; `fallback` is shown instead. */
   data: OverviewData | null;
+  /** Owner/Admin-only last-30-days editor spend summary from the server RPC. */
+  editorSpend?: EditorSpendSummary | null;
   fallback?: ReactNode;
   nowMs: number;
   onSelectPreset: (preset: RangePreset) => void;
@@ -179,6 +183,7 @@ export function OverviewView({
   selection,
   products,
   data,
+  editorSpend = null,
   fallback,
   nowMs,
   onSelectPreset,
@@ -216,6 +221,7 @@ export function OverviewView({
           workspaceId={workspaceId}
           selection={selection}
           data={data}
+          editorSpend={editorSpend}
           matchedAdIds={currencies.matchedAdIds}
           currency={currencies.currency}
           canComparePrev={currencies.canComparePrev}
@@ -253,6 +259,7 @@ function OverviewBody({
   workspaceId,
   selection,
   data: { catalog, scoreboard, metrics },
+  editorSpend,
   matchedAdIds,
   currency,
   canComparePrev,
@@ -262,6 +269,7 @@ function OverviewBody({
   workspaceId: number;
   selection: OverviewSelection;
   data: OverviewData;
+  editorSpend: EditorSpendSummary | null;
   matchedAdIds: ReadonlySet<number>;
   currency: string | null;
   canComparePrev: boolean;
@@ -439,6 +447,8 @@ function OverviewBody({
             spark={dailySeries.map((d) => d.purchases)}
           />
         </ul>
+
+        {editorSpend && <EditorSpendCard summary={editorSpend} />}
 
         <div className="overview-grid">
           <section
@@ -1351,10 +1361,12 @@ export function OverviewDashboard({
   workspace,
   today,
   initialNowMs,
+  editorSpend = null,
 }: {
   workspace: number;
   today: string;
   initialNowMs?: number;
+  editorSpend?: EditorSpendSummary | null;
 }) {
   const router = useRouter();
   const pathname = usePathname() || "/";
@@ -1480,6 +1492,7 @@ export function OverviewDashboard({
       selection={selection}
       products={catalog?.products ?? []}
       data={data}
+      editorSpend={editorSpend}
       fallback={fallback}
       nowMs={nowMs}
       onSelectPreset={handleSelectPreset}

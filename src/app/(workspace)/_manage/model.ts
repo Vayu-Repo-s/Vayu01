@@ -192,8 +192,15 @@ export function settingsPatch(data: FormData, original: Record<string, unknown>)
   const changes: Record<string, number | string | null> = {};
   data.forEach((raw, key) => {
     if (!Object.hasOwn(original, key)) return;
-    const value =
-      key === "win_rule" || key === "win_unit_mode" ? String(raw) : raw === "" ? null : Number(raw);
+    let value: number | string | null;
+    if (key === "win_rule" || key === "win_unit_mode") {
+      value = String(raw);
+    } else if (key === "editor_spend_currency") {
+      const code = String(raw).trim().toUpperCase();
+      value = code === "" ? null : code;
+    } else {
+      value = raw === "" ? null : Number(raw);
+    }
     if (original[key] !== value) changes[key] = value;
   });
   return changes;
@@ -205,6 +212,9 @@ function formatIssue(issue: { path: string; message: string }) {
       "creative_weight, operations_weight and volume_weight",
       "Creative, Operations and Output Volume weights",
     );
+  }
+  if (issue.path === "editor_spend_currency") {
+    return "Choose the currency for your monthly editor spend.";
   }
   const label = issue.path.includes("+") ? "" : issue.path.replaceAll("_", " ");
   return [label, issue.message].filter(Boolean).join(" ");
@@ -339,6 +349,9 @@ export function problem(
     return error.message || "Connect Meta is temporarily unavailable. Try again shortly.";
   }
   if (secret) return "Could not save the account. Check the account ID, currency and access token.";
+  if (status === 422 && error?.issues?.length === 1 && error.issues[0]?.path === "editor_spend_currency") {
+    return "Choose the currency for your monthly editor spend.";
+  }
   const details = error?.issues?.map(formatIssue) ?? error?.errors ?? [];
   const summary = details.slice(0, 6);
   if (details.length > 6) summary.push(`(+${details.length - 6} more)`);

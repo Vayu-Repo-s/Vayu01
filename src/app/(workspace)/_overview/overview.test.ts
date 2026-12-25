@@ -2,6 +2,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import { OverviewView } from "./dashboard";
+import { describeEditorSpend, EditorSpendCard } from "./editor-spend-card";
+import type { EditorSpendSummary } from "@/lib/validation/editor-spend";
 import {
   buildCreativeUnits, buildDailySeries, buildOverviewSearch, computePeriodTotals,
   pctDelta, resolveOverviewSelection, resolvePeriodCurrency, sortCreatives,
@@ -155,4 +157,89 @@ it("refreshes assignments on a workspace event without a connection or sync time
     stop();
     vi.unstubAllGlobals();
   }
+});
+
+it("formats all editor spend summary statuses using the server RPC cost value", () => {
+  const base = { workspace_id: 1, date_from: "2024-02-01", date_to: "2024-03-01" };
+
+  // Deliberately pass a cost_per_winning_ad that differs from 6000 / 3 to prove we never recompute in JS.
+  const ok: EditorSpendSummary = {
+    ...base,
+    status: "ok",
+    monthly_editor_spend: 6000,
+    editor_spend_currency: "USD",
+    ad_currency: "USD",
+    winning_units: 3,
+    cost_per_winning_ad: 1999.99,
+  };
+  const okDisplay = describeEditorSpend(ok);
+  expect(okDisplay.monthlySpendText).toContain("6,000");
+  expect(okDisplay.costPerWinnerText).toContain("1,999.99");
+  expect(okDisplay.costReason).toBe("3 winning ads");
+
+  expect(
+    describeEditorSpend({
+      ...base,
+      status: "spend_not_set",
+      monthly_editor_spend: null,
+      editor_spend_currency: null,
+      ad_currency: "USD",
+      winning_units: 2,
+      cost_per_winning_ad: null,
+    }),
+  ).toMatchObject({ monthlySpendText: "Not set", costPerWinnerText: "—", showSettingsPrompt: true });
+
+  expect(
+    describeEditorSpend({
+      ...base,
+      status: "no_winners",
+      monthly_editor_spend: 5000,
+      editor_spend_currency: "USD",
+      ad_currency: "USD",
+      winning_units: 0,
+      cost_per_winning_ad: null,
+    }),
+  ).toMatchObject({ costPerWinnerText: "—", costReason: "No winning ads in the last 30 days yet." });
+
+  expect(
+    describeEditorSpend({
+      ...base,
+      status: "currency_mismatch",
+      monthly_editor_spend: 5000,
+      editor_spend_currency: "INR",
+      ad_currency: "USD",
+      winning_units: 2,
+      cost_per_winning_ad: null,
+    }),
+  ).toMatchObject({ costPerWinnerText: "—", costReason: "Spend is in INR, ads are in USD." });
+
+  expect(
+    describeEditorSpend({
+      ...base,
+      status: "mixed_currencies",
+      monthly_editor_spend: 5000,
+      editor_spend_currency: "USD",
+      ad_currency: null,
+      winning_units: null,
+      cost_per_winning_ad: null,
+    }),
+  ).toMatchObject({ costPerWinnerText: "—", costReason: "Ad accounts use multiple currencies." });
+
+  expect(
+    describeEditorSpend({
+      ...base,
+      status: "unknown_currency",
+      monthly_editor_spend: 5000,
+      editor_spend_currency: "USD",
+      ad_currency: null,
+      winning_units: null,
+      cost_per_winning_ad: null,
+    }),
+  ).toMatchObject({ costPerWinnerText: "—", costReason: "Set a currency on your Meta ad account in Settings." });
+
+  const cardHtml = renderToStaticMarkup(createElement(EditorSpendCard, { summary: ok }));
+  expect(cardHtml).toContain("Last 30 days");
+  expect(cardHtml).toContain("Monthly Editor Spend");
+  expect(cardHtml).toContain("Cost per Winning Ad");
+  expect(cardHtml).toContain("/settings?tab=scoring");
 });

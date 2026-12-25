@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as shared from "./shared";
 import { canRemoveMember, Catalog, RemoveMemberDetails, Team } from "./catalog";
-import { problem } from "./model";
+import { problem, settingsPatch } from "./model";
 import { createFocusReturn } from "./confirm-focus";
 import { AssignForm, Connect, parseConnectFilter } from "./connect";
 import { NativeSelect } from "./native-select";
@@ -13,6 +13,7 @@ import {
   metaConnectionTestPayload,
   metaSyncPayload,
   pauseNote,
+  resolveSettingsTab,
   Setup,
   syncSummary,
 } from "./setup";
@@ -793,5 +794,76 @@ describe("management screens QA fixes", () => {
         expect(source, key).toMatch(new RegExp(`focusReturn\\.cancel\\("${key}`));
       }
     }
+  });
+
+  it("serializes editor_spend_currency as an uppercase string or null in settingsPatch", () => {
+    const form = new FormData();
+    form.set("editor_count_estimate", "5");
+    form.set("monthly_editor_spend", "4500.5");
+    form.set("editor_spend_currency", "inr");
+    const original = {
+      editor_count_estimate: null,
+      monthly_editor_spend: null,
+      editor_spend_currency: null,
+    };
+    expect(settingsPatch(form, original)).toEqual({
+      editor_count_estimate: 5,
+      monthly_editor_spend: 4500.5,
+      editor_spend_currency: "INR",
+    });
+
+    const cleared = new FormData();
+    cleared.set("editor_count_estimate", "");
+    cleared.set("monthly_editor_spend", "");
+    cleared.set("editor_spend_currency", "");
+    expect(
+      settingsPatch(cleared, {
+        editor_count_estimate: 5,
+        monthly_editor_spend: 4500.5,
+        editor_spend_currency: "INR",
+      }),
+    ).toEqual({
+      editor_count_estimate: null,
+      monthly_editor_spend: null,
+      editor_spend_currency: null,
+    });
+  });
+
+  it("deep-links Setup tabs from ?tab= (scoring, csv, integrations) and formats editor_spend_currency errors cleanly", () => {
+    expect(resolveSettingsTab("scoring")).toBe("scoring");
+    expect(resolveSettingsTab("csv")).toBe("csv");
+    expect(resolveSettingsTab("integrations")).toBe("accounts");
+    expect(resolveSettingsTab("accounts")).toBe("accounts");
+    expect(resolveSettingsTab(null)).toBe("accounts");
+
+    vi.spyOn(shared, "useResource").mockReturnValue({
+      data: { connections: [], settings: undefined },
+      error: undefined,
+      notice: null,
+      reload: vi.fn(),
+    });
+
+    try {
+      navSearch.value = "tab=scoring";
+      const scoringHtml = renderToStaticMarkup(createElement(Setup, { workspace: 7, base: "/api/workspaces/7" }));
+      expect(scoringHtml).toMatch(/id="settings-tab-scoring"[^>]*aria-selected="true"/);
+
+      navSearch.value = "tab=csv";
+      const csvHtml = renderToStaticMarkup(createElement(Setup, { workspace: 7, base: "/api/workspaces/7" }));
+      expect(csvHtml).toMatch(/id="settings-tab-csv"[^>]*aria-selected="true"/);
+
+      navSearch.value = "tab=integrations";
+      const integrationsHtml = renderToStaticMarkup(createElement(Setup, { workspace: 7, base: "/api/workspaces/7" }));
+      expect(integrationsHtml).toMatch(/id="settings-tab-accounts"[^>]*aria-selected="true"/);
+    } finally {
+      navSearch.value = "";
+    }
+
+    expect(
+      problem(422, {
+        message: "Some values are not allowed together.",
+        issues: [{ path: "editor_spend_currency", message: "Choose the currency of the monthly editor spend." }],
+      }),
+    ).toBe("Choose the currency for your monthly editor spend.");
   });
 });

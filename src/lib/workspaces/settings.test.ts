@@ -41,9 +41,78 @@ const DEFAULT_SETTINGS: EditableSettings = {
   matrix_split_score: 70,
   tier_excellent_score: 80,
   tier_strong_score: 65,
+  editor_count_estimate: null,
+  monthly_editor_spend: null,
+  editor_spend_currency: null,
+  formula_feedback: null,
+  onboarding_completed_at: null,
 };
 
 const issuesOf = (patch: Partial<EditableSettings>) => validateSettings({ ...DEFAULT_SETTINGS, ...patch });
+
+describe("onboarding settings", () => {
+  const parse = (patch: Record<string, unknown>) => settingsPatchSchema.safeParse(patch);
+
+  it("accepts the answers and clearing them", () => {
+    const patch = {
+      editor_count_estimate: 4,
+      monthly_editor_spend: 2400.5,
+      editor_spend_currency: "USD",
+      formula_feedback: "Hook = 2s views\nHold = 50%",
+      onboarding_completed_at: "2026-12-25T10:00:00.000Z",
+    };
+    expect(parse(patch)).toEqual({ success: true, data: patch });
+    const cleared = {
+      editor_count_estimate: null,
+      monthly_editor_spend: null,
+      editor_spend_currency: null,
+      formula_feedback: null,
+      onboarding_completed_at: null,
+    };
+    expect(parse(cleared)).toEqual({ success: true, data: cleared });
+    expect(parse({ editor_count_estimate: 0, monthly_editor_spend: 0 }).success).toBe(true);
+    expect(parse({ editor_count_estimate: 10_000, monthly_editor_spend: 999_999_999_999.99 }).success).toBe(true);
+  });
+
+  it("reads a timestamp the way PostgREST writes it", () => {
+    const stored = { ...DEFAULT_SETTINGS, onboarding_completed_at: "2026-12-25T09:41:48.123456+00:00" };
+    expect(storedSettingsSchema.safeParse(stored).success).toBe(true);
+  });
+
+  it.each([
+    { editor_count_estimate: -1 },
+    { editor_count_estimate: 10_001 },
+    { editor_count_estimate: 2.5 },
+    { monthly_editor_spend: -0.01 },
+    { monthly_editor_spend: 10.005 },
+    { monthly_editor_spend: 1_000_000_000_000 },
+    { monthly_editor_spend: "2400" },
+    { editor_spend_currency: "usd" },
+    { editor_spend_currency: "US" },
+    { editor_spend_currency: "USD\n" },
+    { editor_spend_currency: "" },
+    { formula_feedback: "a\u0000b" },
+    { formula_feedback: "a\u0085b" },
+    { onboarding_completed_at: "2026-12-25" },
+    { onboarding_completed_at: true },
+  ])("refuses %j", (patch) => {
+    expect(parse(patch).success).toBe(false);
+  });
+
+  it("trims the note, reads a blank one as none and counts characters, not UTF-16 units", () => {
+    expect(parse({ formula_feedback: "  3s / reach  " }).data).toEqual({ formula_feedback: "3s / reach" });
+    expect(parse({ formula_feedback: "   " }).data).toEqual({ formula_feedback: null });
+    expect(parse({ formula_feedback: "\u{1F600}".repeat(500) }).success).toBe(true);
+    expect(parse({ formula_feedback: "\u{1F600}".repeat(501) }).success).toBe(false);
+  });
+
+  it("needs a currency with an amount, but not the other way round", () => {
+    expect(issuesOf({ monthly_editor_spend: 100 }).map((i) => i.path)).toEqual(["editor_spend_currency"]);
+    expect(issuesOf({ monthly_editor_spend: 0 }).map((i) => i.path)).toEqual(["editor_spend_currency"]);
+    expect(issuesOf({ monthly_editor_spend: 100, editor_spend_currency: "INR" })).toEqual([]);
+    expect(issuesOf({ editor_spend_currency: "INR" })).toEqual([]);
+  });
+});
 
 describe("settingsPatchSchema", () => {
   it("accepts a partial patch and rejects empty or unknown keys", () => {

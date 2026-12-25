@@ -1409,12 +1409,17 @@ export type Database = {
           attribution_settling_days: number
           breakeven_roas: number
           creative_weight: number
+          editor_count_estimate: number | null
+          editor_spend_currency: string | null
+          formula_feedback: string | null
           matrix_split_score: number
           min_3s_views_hold: number
           min_impressions_hook: number
           min_purchases_for_win: number | null
           min_qualified_videos_for_tier: number
           min_spend_qualified: number
+          monthly_editor_spend: number | null
+          onboarding_completed_at: string | null
           operations_weight: number
           purchase_action_type: string
           target_avg_revisions: number
@@ -1452,12 +1457,17 @@ export type Database = {
           attribution_settling_days?: number
           breakeven_roas?: number
           creative_weight?: number
+          editor_count_estimate?: number | null
+          editor_spend_currency?: string | null
+          formula_feedback?: string | null
           matrix_split_score?: number
           min_3s_views_hold?: number
           min_impressions_hook?: number
           min_purchases_for_win?: number | null
           min_qualified_videos_for_tier?: number
           min_spend_qualified?: number
+          monthly_editor_spend?: number | null
+          onboarding_completed_at?: string | null
           operations_weight?: number
           purchase_action_type?: string
           target_avg_revisions?: number
@@ -1494,12 +1504,17 @@ export type Database = {
           attribution_settling_days?: number
           breakeven_roas?: number
           creative_weight?: number
+          editor_count_estimate?: number | null
+          editor_spend_currency?: string | null
+          formula_feedback?: string | null
           matrix_split_score?: number
           min_3s_views_hold?: number
           min_impressions_hook?: number
           min_purchases_for_win?: number | null
           min_qualified_videos_for_tier?: number
           min_spend_qualified?: number
+          monthly_editor_spend?: number | null
+          onboarding_completed_at?: string | null
           operations_weight?: number
           purchase_action_type?: string
           target_avg_revisions?: number
@@ -1773,6 +1788,10 @@ export type Database = {
       }
       get_editor_notes: {
         Args: { p_editor_ids?: number[]; p_workspace_id: number }
+        Returns: Json
+      }
+      get_editor_spend_summary: {
+        Args: { p_workspace_id: number }
         Returns: Json
       }
       get_meta_token: { Args: { p_connection_id: number }; Returns: string }
