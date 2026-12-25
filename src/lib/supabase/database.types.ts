@@ -1183,6 +1183,7 @@ export type Database = {
           dodo_subscription_id: string | null
           status: string
           trial_ends_at: string | null
+          trial_source: string
           trial_started_at: string | null
           updated_at: string
           workspace_id: number
@@ -1199,6 +1200,7 @@ export type Database = {
           dodo_subscription_id?: string | null
           status: string
           trial_ends_at?: string | null
+          trial_source?: string
           trial_started_at?: string | null
           updated_at?: string
           workspace_id: number
@@ -1214,6 +1216,7 @@ export type Database = {
           dodo_subscription_id?: string | null
           status?: string
           trial_ends_at?: string | null
+          trial_source?: string
           trial_started_at?: string | null
           updated_at?: string
           workspace_id?: number
@@ -1723,8 +1726,24 @@ export type Database = {
         Args: { p_name: string; p_user_id: string }
         Returns: number
       }
+      create_promo_invite: {
+        Args: {
+          p_code?: string
+          p_expires_at?: string
+          p_free_days?: number
+          p_label?: string
+          p_max_uses?: number
+        }
+        Returns: {
+          code: string
+          expires_at: string
+          free_days: number
+          id: number
+          max_uses: number
+        }[]
+      }
       create_self_serve_workspace: {
-        Args: { p_name: string; p_user_id: string }
+        Args: { p_name: string; p_promo_code?: string; p_user_id: string }
         Returns: {
           access: string
           trial_ends_at: string
@@ -1836,6 +1855,7 @@ export type Database = {
           has_portal: boolean
           status: string
           trial_ends_at: string
+          trial_source: string
         }[]
       }
       get_workspace_leaderboard: {
@@ -1870,6 +1890,29 @@ export type Database = {
           workspace_id: number
         }[]
       }
+      list_promo_invites: {
+        Args: never
+        Returns: {
+          code_prefix: string
+          created_at: string
+          expires_at: string
+          free_days: number
+          id: number
+          label: string
+          max_uses: number
+          revoked_at: string
+          status: string
+          uses_count: number
+        }[]
+      }
+      preview_promo_invite: {
+        Args: { p_client_key?: string; p_code: string }
+        Returns: {
+          free_days: number
+          reason: string
+          valid: boolean
+        }[]
+      }
       remove_workspace_member: {
         Args: { p_user_id: string; p_workspace_id: number }
         Returns: {
@@ -1878,6 +1921,7 @@ export type Database = {
           user_id: string
         }[]
       }
+      revoke_promo_invite: { Args: { p_invite_id: number }; Returns: boolean }
       revoke_workspace_invite: {
         Args: { p_invite_id: number; p_workspace_id: number }
         Returns: {

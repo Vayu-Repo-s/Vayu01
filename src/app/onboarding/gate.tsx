@@ -1,6 +1,7 @@
 import { io } from "next/cache";
 import { redirect } from "next/navigation";
 import { isBillingEnabled } from "@/lib/billing/config";
+import { getClaimedPromoOffer } from "@/lib/promo/promo";
 import { createClient } from "@/lib/supabase/server";
 import { listMyMemberships } from "@/lib/workspaces/membership";
 import { DEFAULT_ONBOARDING_TARGETS, type OnboardingDraft } from "./onboarding.types";
@@ -63,10 +64,13 @@ export async function OnboardingGate() {
 
   // BILLING_ENABLED is read on each request, not at build time.
   await io();
+  const billingEnabled = isBillingEnabled();
+  const initialPromoOffer = billingEnabled ? await getClaimedPromoOffer() : { kind: "none" as const };
   return (
     <OnboardingWizard
       initialStep={1}
-      billingEnabled={isBillingEnabled()}
+      billingEnabled={billingEnabled}
+      initialPromoOffer={initialPromoOffer}
       email={email}
     />
   );

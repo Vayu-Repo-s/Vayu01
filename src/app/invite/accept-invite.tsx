@@ -1,4 +1,5 @@
 "use client";
+import { Users } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
 import { inviteLogin } from "@/lib/destinations";
@@ -49,6 +50,11 @@ export function Invitation({ email }: { email: string | null }) {
   if (!token)
     return (
       <AccessCard
+        eyebrow={
+          <span className="inline-flex size-11 items-center justify-center rounded-2xl border border-[#d6c5b3] bg-[#fffaf4] text-[#66625e]">
+            <Users className="size-5" aria-hidden="true" />
+          </span>
+        }
         title="Open your invitation"
         description="If you switched tabs or devices, paste the original invitation here."
       >
@@ -89,6 +95,12 @@ export function Invitation({ email }: { email: string | null }) {
     );
   return (
     <AccessCard
+      eyebrow={
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/20 bg-primary/10 px-3 py-1 text-[11px] font-semibold tracking-[0.06em] text-primary uppercase">
+          <Users className="size-3.5" aria-hidden="true" />
+          Team invitation
+        </span>
+      }
       title={email === null ? "You’re invited" : "Join your team"}
       description={
         email === null
@@ -101,13 +113,16 @@ export function Invitation({ email }: { email: string | null }) {
           <a href={inviteLogin}>Sign in or sign up</a>
         </Button>
       ) : (
-        <>
-          <div className="mb-4 flex items-center justify-between gap-2">
-            <span className="truncate">{email}</span>
+        <div className="flex flex-col gap-4">
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-[#d6c5b3] bg-[#fffaf4] px-4 py-3">
+            <div className="min-w-0">
+              <p className="text-[11px] font-medium text-[#66625e]">Signed in as</p>
+              <p className="truncate text-sm font-medium text-foreground">{email}</p>
+            </div>
             <SignOut next="/invite" />
           </div>
           <AcceptInvite token={token} />
-        </>
+        </div>
       )}
       <Button
         className="mt-3 w-full"

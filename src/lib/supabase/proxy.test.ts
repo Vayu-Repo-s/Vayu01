@@ -20,10 +20,14 @@ describe("updateSession", () => {
     expect(await visit("/select-workspace")).toBe("https://app.example.com/login?next=%2Fselect-workspace");
   });
 
-  it.each(["/login?next=%2Fselect-workspace", "/invite", "/join", "/api/workspaces"])(
+  it.each(["/login?next=%2Fselect-workspace", "/invite", "/join", "/claim/summer-launch", "/api/workspaces"])(
     "never redirects a signed-out visitor away from %s",
     async (path) => expect(await visit(path)).toBeNull(),
   );
+
+  it.each(["/claim", "/claims/x"])("keeps %s private", async (path) => {
+    expect(await visit(path)).toContain("/login?next=");
+  });
 
   it("lets a signed-in user open the chooser", async () => {
     getClaims.mockResolvedValue({ data: { claims: { sub: "user-1" } } });

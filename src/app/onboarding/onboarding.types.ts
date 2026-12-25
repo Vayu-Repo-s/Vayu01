@@ -1,4 +1,13 @@
+import type { PromoUnavailableReason } from "@/lib/promo/code";
+
 export const EDITOR_SPEND_CURRENCIES = ["USD", "INR", "EUR", "GBP", "AUD", "CAD"] as const;
+
+export type OnboardingPromoOffer =
+  | { kind: "none" }
+  | { kind: "available"; freeDays: number }
+  | { kind: "unavailable"; reason: PromoUnavailableReason }
+  | { kind: "throttled" }
+  | { kind: "error" };
 
 export const DEFAULT_ONBOARDING_TARGETS = {
   target_roas: 2.5,

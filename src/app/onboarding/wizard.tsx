@@ -9,6 +9,7 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { beginRequest, type ActiveRequest } from "@/lib/request-lifecycle";
 import { FORMULA_FEEDBACK_MAX } from "@/lib/workspaces/settings";
+import { clearClaimedPromo, formatPromoDuration, promoUnavailableCopy } from "@/app/claim/[code]/model";
 import { createWorkspace } from "./self-serve";
 import {
   buildTargetsPatch,
@@ -22,11 +23,13 @@ import {
   type OnboardingDraft,
   type OnboardingStep,
 } from "./wizard.model";
+import type { OnboardingPromoOffer } from "./onboarding.types";
 
 export type OnboardingWizardProps = {
   initialStep: OnboardingStep;
   initialWorkspaceId?: number | null;
   initialDraft?: OnboardingDraft;
+  initialPromoOffer?: OnboardingPromoOffer;
   billingEnabled: boolean;
   email?: string;
 };
@@ -68,11 +71,14 @@ export function OnboardingWizard({
   initialStep,
   initialWorkspaceId = null,
   initialDraft = EMPTY_ONBOARDING_DRAFT,
+  initialPromoOffer = { kind: "none" },
   billingEnabled,
   email,
 }: OnboardingWizardProps) {
   const [step, setStep] = useState<OnboardingStep>(initialStep);
   const [workspaceId, setWorkspaceId] = useState<number | null>(initialWorkspaceId);
+  const [promoOffer, setPromoOffer] = useState<OnboardingPromoOffer>(initialPromoOffer);
+  const [clearingPromo, setClearingPromo] = useState(false);
   const [pending, setPending] = useState(false);
   const [pendingAction, setPendingAction] = useState<"meta" | "csv" | "skip" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -125,9 +131,30 @@ export function OnboardingWizard({
     step === 1 && billingEnabled
       ? {
           title: STEP_COPY[1].title,
-          description: "New accounts start with a 3-day free trial — no credit card required.",
+          description:
+            promoOffer.kind === "available"
+              ? `${formatPromoDuration(promoOffer.freeDays)} — no credit card required.`
+              : "New accounts start with a 3-day free trial — no credit card required.",
         }
       : STEP_COPY[step];
+
+  async function handleClearPromo() {
+    if (request.current || clearingPromo) return;
+    const active = beginRequest();
+    request.current = active;
+    setError(null);
+    setClearingPromo(true);
+    const result = await clearClaimedPromo(active.signal);
+    active.finish();
+    if (active.signal.aborted) return;
+    request.current = null;
+    setClearingPromo(false);
+    if (result.kind === "error") {
+      setError(result.message);
+      return;
+    }
+    setPromoOffer({ kind: "none" });
+  }
 
   async function handleStep1Submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -143,6 +170,7 @@ export function OnboardingWizard({
     request.current = null;
     setPending(false);
     if (result.kind === "error") {
+      if (result.promoCleared) setPromoOffer({ kind: "none" });
       setError(result.message);
       return;
     }
@@ -303,6 +331,63 @@ export function OnboardingWizard({
 
       {step === 1 && (
         <>
+          {promoOffer.kind === "available" && (
+            <div
+              role="status"
+              className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#d6c5b3] bg-[#fffaf4] px-3.5 py-2.5 text-xs text-foreground"
+            >
+              <span className="min-w-0 wrap-anywhere">
+                <strong className="font-semibold">{formatPromoDuration(promoOffer.freeDays)} applied</strong>
+                {" — no credit card needed."}
+              </span>
+              <button
+                type="button"
+                disabled={pending || clearingPromo}
+                onClick={() => void handleClearPromo()}
+                className="shrink-0 font-medium text-[#66625e] underline underline-offset-2 hover:text-foreground disabled:opacity-50"
+              >
+                {clearingPromo ? "Removing…" : "Remove"}
+              </button>
+            </div>
+          )}
+          {promoOffer.kind === "unavailable" && (
+            <div
+              role="status"
+              className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#d6c5b3] bg-[#fffaf4] px-3.5 py-2.5 text-xs text-foreground"
+            >
+              <span className="min-w-0 wrap-anywhere">
+                {promoUnavailableCopy(promoOffer.reason)} Dismiss to continue with the standard 3-day free trial.
+              </span>
+              <button
+                type="button"
+                disabled={pending || clearingPromo}
+                onClick={() => void handleClearPromo()}
+                className="shrink-0 font-medium text-[#66625e] underline underline-offset-2 hover:text-foreground disabled:opacity-50"
+              >
+                {clearingPromo ? "Dismissing…" : "Dismiss"}
+              </button>
+            </div>
+          )}
+          {(promoOffer.kind === "throttled" || promoOffer.kind === "error") && (
+            <div
+              role="status"
+              className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#d6c5b3] bg-[#fffaf4] px-3.5 py-2.5 text-xs text-foreground"
+            >
+              <span className="min-w-0 wrap-anywhere">
+                {promoOffer.kind === "throttled"
+                  ? "Too many invite attempts right now. Wait a few minutes or dismiss to use the standard 3-day free trial."
+                  : "Could not verify your invite right now. Try refreshing or dismiss to use the standard 3-day free trial."}
+              </span>
+              <button
+                type="button"
+                disabled={pending || clearingPromo}
+                onClick={() => void handleClearPromo()}
+                className="shrink-0 font-medium text-[#66625e] underline underline-offset-2 hover:text-foreground disabled:opacity-50"
+              >
+                {clearingPromo ? "Dismissing…" : "Dismiss"}
+              </button>
+            </div>
+          )}
           <form onSubmit={handleStep1Submit} className="mb-6">
             <FieldGroup>
               <Field>

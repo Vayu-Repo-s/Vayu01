@@ -25,6 +25,44 @@ describe("onboarding wizard model", () => {
     await expect(createWorkspace("Acme", signal)).resolves.toEqual({ kind: "ok", workspaceId: 42 });
   });
 
+  it("maps promo 409/429 responses on POST /api/workspaces without auto-retrying", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({ error: { reason: "promo_unavailable", promo_reason: "expired" } }, { status: 409 }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({ error: { reason: "promo_already_claimed" } }, { status: 409 }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({ error: { reason: "promo_throttled" } }, { status: 429 }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const unavailable = await createWorkspace("Acme", signal);
+    expect(unavailable).toEqual({
+      kind: "error",
+      message: expect.stringContaining("This invite link has expired."),
+      promoCleared: true,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const alreadyClaimed = await createWorkspace("Acme", signal);
+    expect(alreadyClaimed).toEqual({
+      kind: "error",
+      message: expect.stringContaining("already used a free trial or invite offer"),
+      promoCleared: true,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    const throttled = await createWorkspace("Acme", signal);
+    expect(throttled).toEqual({
+      kind: "error",
+      message: expect.stringContaining("Too many invite attempts"),
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
   it("validates Step 2 team and editor spend fields and pairs currency with spend", () => {
     expect(buildTeamSpendPatch({ editorCount: "", monthlySpend: "", currency: "USD" })).toEqual({ kind: "empty" });
     expect(buildTeamSpendPatch({ editorCount: "5", monthlySpend: "4500.50", currency: "inr" })).toEqual({
@@ -159,5 +197,31 @@ describe("OnboardingWizard markup", () => {
     expect(html).toContain("Skip for now");
     const source = readFileSync(new URL("./wizard.tsx", import.meta.url), "utf8");
     expect(source).toContain('"/settings?tab=csv"');
+  });
+
+  it("renders Step 1 promo applied and unavailable notices", () => {
+    const applied = renderToStaticMarkup(
+      createElement(OnboardingWizard, {
+        initialStep: 1,
+        billingEnabled: true,
+        initialPromoOffer: { kind: "available", freeDays: 365 },
+        email: "owner@example.com",
+      }),
+    );
+    expect(applied).toContain("12 months free Vayu Cloud applied");
+    expect(applied).toContain("no credit card needed");
+    expect(applied).toContain("Remove");
+
+    const unavailable = renderToStaticMarkup(
+      createElement(OnboardingWizard, {
+        initialStep: 1,
+        billingEnabled: true,
+        initialPromoOffer: { kind: "unavailable", reason: "exhausted" },
+        email: "owner@example.com",
+      }),
+    );
+    expect(unavailable).toContain("This invite has already been used.");
+    expect(unavailable).toContain("Dismiss");
+    expect(unavailable).toContain("3-day free trial");
   });
 });

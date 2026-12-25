@@ -21,6 +21,7 @@ const managerRow = (access: "full" | "paused") => ({
   cancel_at_period_end: false,
   has_portal: false,
   billed_in_other_workspace: false,
+  trial_source: access === "full" ? null : "standard",
 });
 const editorRow = (access: "full" | "paused") => ({
   access,
@@ -32,6 +33,7 @@ const editorRow = (access: "full" | "paused") => ({
   cancel_at_period_end: null,
   has_portal: null,
   billed_in_other_workspace: null,
+  trial_source: null,
 });
 
 describe("requireActiveBilling", () => {
@@ -88,6 +90,8 @@ const EXEMPT: ReadonlyMap<string, string> = new Map([
   ["PATCH api/workspaces/[workspaceId]/walkthrough", "the caller's own display state"],
   ["PUT api/workspaces/selection", "the caller's own display state"],
   ["POST api/workspaces", "creates a workspace"],
+  ["POST api/promo/claim", "the visitor's own cookie"],
+  ["DELETE api/promo/claim", "the visitor's own cookie"],
   ["POST api/join", "the workspace is unknown until the code matches"],
   ["POST api/invites/accept", "the workspace is unknown until the token matches"],
   ["POST api/meta/connections/[connectionId]/disconnect", "takes access away"],

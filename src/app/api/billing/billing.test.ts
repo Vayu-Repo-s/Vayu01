@@ -74,6 +74,7 @@ const MANAGER = {
   cancel_at_period_end: false,
   has_portal: false,
   billed_in_other_workspace: false,
+  trial_source: "promo",
 };
 const EDITOR = Object.fromEntries(Object.keys(MANAGER).map((key) => [key, key === "access" ? "paused" : null]));
 
@@ -132,7 +133,17 @@ describe("GET billing", () => {
       can_subscribe: true,
       has_portal: false,
       billed_in_other_workspace: false,
+      trial_source: "promo",
     });
+  });
+
+  it("works with a database that doesn't have trial_source yet", async () => {
+    const without = (row: Record<string, unknown>) =>
+      Object.fromEntries(Object.entries(row).filter(([key]) => key !== "trial_source"));
+    signIn({ billing: without(MANAGER) });
+    expect(await (await get()).json()).toMatchObject({ status: "trialing", trial_source: null });
+    signIn({ role: "editor", billing: without(EDITOR) });
+    expect(await (await get()).json()).toEqual({ enabled: true, access: "paused" });
   });
 
   it.each([
@@ -148,12 +159,15 @@ describe("GET billing", () => {
     expect(await (await get()).json()).toEqual({ enabled: true, access: "paused" });
   });
 
-  it("answers 500, not a leak, when an editor's row carries a plan", async () => {
-    signIn({ role: "editor", billing: { ...EDITOR, trial_ends_at: MANAGER.trial_ends_at } });
-    const response = await get();
-    expect(response.status).toBe(500);
-    expect(await response.text()).not.toContain("2026");
-  });
+  it.each([{ trial_ends_at: MANAGER.trial_ends_at }, { trial_source: "promo" }])(
+    "answers 500, not a leak, when an editor's row carries %j",
+    async (leak) => {
+      signIn({ role: "editor", billing: { ...EDITOR, ...leak } });
+      const response = await get();
+      expect(response.status).toBe(500);
+      expect(await response.text()).not.toMatch(/2026|promo/);
+    },
+  );
 
   it("is 404 for an outsider", async () => {
     signIn({ role: null });
@@ -464,6 +478,102 @@ describe("POST webhooks/dodo", () => {
     vi.stubEnv("BILLING_ENABLED", "");
     expect((await webhook(signed())).status).toBe(404);
     expect(admin.calls).toEqual([]);
+  });
+});
+
+describe("POST /api/workspaces with a promo code", () => {
+  const YEAR = "2027-12-25T00:00:00+00:00";
+  const offer = ok([{ valid: true, free_days: 365, reason: "ok" }]);
+  const noOffer = (reason: string) => ok([{ valid: false, free_days: null, reason }]);
+  const withCookie = (code = "summer-launch") => {
+    const request = post({ name: "Brand" });
+    request.cookies.set("vayu-promo-code", code);
+    return request;
+  };
+  /** The admin client: one answer for the lookup, one for the creation. */
+  const answers = ({ preview = offer, creation }: { preview?: FakeResult; creation?: FakeResult }) => {
+    const admin = createFakeSupabase({
+      respond: (call) => {
+        if (call.table === "preview_promo_invite") return preview;
+        if (call.table === "create_self_serve_workspace" && creation !== undefined) return creation;
+        throw new Error(`unexpected ${call.table}`);
+      },
+    });
+    clients.admin = admin;
+    return admin;
+  };
+  const cleared = (response: Response) => {
+    const cookie = response.headers.getSetCookie().find((value) => value.startsWith("vayu-promo-code="));
+    return cookie !== undefined && /^vayu-promo-code=;/.test(cookie) && /Max-Age=0/i.test(cookie) && /Expires=Thu, 01 Jan 1970/i.test(cookie);
+  };
+
+  beforeEach(() => {
+    vi.stubEnv("SUPABASE_SECRET_KEY", "sb_secret_test");
+    signIn();
+  });
+
+  it("gives the free year and forgets the code", async () => {
+    const admin = answers({ creation: ok([{ workspace_id: 12, trial_ends_at: YEAR, access: "full" }]) });
+    const response = await createWorkspace(withCookie());
+    expect(response.status).toBe(201);
+    expect(await response.json()).toEqual({ workspace_id: 12, role: "owner", access: "full", trial_ends_at: YEAR });
+    expect(admin.calls.at(-1)?.payload).toEqual({ p_user_id: "user-1", p_name: "Brand", p_promo_code: "summer-launch" });
+    expect(cleared(response)).toBe(true);
+    expect(response.headers.get("set-cookie")).toContain("vayu-workspace=12");
+  });
+
+  it.each(["invalid", "expired", "exhausted", "revoked"])("creates nothing for an %s code, and says so once", async (reason) => {
+    const admin = answers({
+      preview: noOffer(reason),
+      creation: { data: null, error: { message: "x", hint: `promo_${reason}` } },
+    });
+    const response = await createWorkspace(withCookie());
+    expect(response.status).toBe(409);
+    expect((await response.json()).error).toMatchObject({ code: "conflict", reason: "promo_unavailable", promo_reason: reason });
+    expect(cleared(response)).toBe(true);
+    // Never a second try without the code: that would be the 3-day trial.
+    const creations = admin.calls.filter((call) => call.table === "create_self_serve_workspace");
+    expect(creations.map((call) => call.payload)).toEqual(
+      reason === "invalid" ? [] : [{ p_user_id: "user-1", p_name: "Brand", p_promo_code: "summer-launch" }],
+    );
+  });
+
+  it("refuses an account that already had its free period", async () => {
+    answers({ creation: { data: null, error: { message: "x", hint: "promo_already_claimed" } } });
+    const response = await createWorkspace(withCookie());
+    expect(cleared(response)).toBe(true);
+    expect(await reasonOf(response)).toEqual([409, "promo_already_claimed"]);
+  });
+
+  it.each([
+    ["a code no invite can have", "x", 409],
+    ["a throttled visitor", "summer-launch", 429],
+    ["a failed lookup", "summer-launch", 500],
+  ])("creates nothing for %s", async (_case, code, status) => {
+    const admin = answers({ preview: status === 429 ? noOffer("throttled") : fail("db down") });
+    const response = await createWorkspace(withCookie(code));
+    expect(response.status).toBe(status);
+    // The code may still be good later, so only a bad one is forgotten.
+    expect(cleared(response)).toBe(status === 409);
+    expect(admin.calls.map((call) => call.table)).not.toContain("create_self_serve_workspace");
+  });
+
+  it("keeps the code while the email isn't confirmed", async () => {
+    answers({ creation: { data: null, error: { message: "x", hint: "email_unconfirmed" } } });
+    const response = await createWorkspace(withCookie());
+    expect(response.status).toBe(403);
+    expect(response.headers.get("set-cookie")).toBeNull();
+  });
+
+  it("only forgets the code while billing is off", async () => {
+    vi.stubEnv("BILLING_ENABLED", "");
+    const admin = useAdmin(ok(13));
+    const response = await createWorkspace(withCookie());
+    expect(response.status).toBe(201);
+    expect(cleared(response)).toBe(true);
+    expect(admin.calls.map((call) => [call.table, call.payload])).toEqual([
+      ["create_free_workspace", { p_user_id: "user-1", p_name: "Brand" }],
+    ]);
   });
 });
 

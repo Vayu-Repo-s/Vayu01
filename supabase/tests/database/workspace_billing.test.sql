@@ -95,7 +95,7 @@ select ok(
        and has_function_privilege('service_role', f, 'execute')),
   'creation and webhook RPCs are service_role only')
 from unnest(array[
-  'public.create_self_serve_workspace(uuid, text)',
+  'public.create_self_serve_workspace(uuid, text, text)',
   'public.apply_billing_event(text, text, timestamptz, text, text, text, text, text, boolean, bigint, timestamptz, timestamptz, text)',
   'public.create_billing_checkout_nonce(bigint, uuid)']) f;
 select ok(has_function_privilege('authenticated', 'public.get_workspace_billing(bigint)', 'execute')

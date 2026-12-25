@@ -14,9 +14,11 @@ import {
   confirmSubscription,
   fetchBilling,
   formatBillingDate,
+  isPromoTrial,
   openPaymentPage,
   planAction,
   readCheckoutReturn,
+  shouldShowTrialBanner,
   trialTimeLeft,
   type BillingState,
   type CheckoutReturn,
@@ -111,6 +113,8 @@ export function PlanCard({
       plan.status === "past_due" ||
       (plan.status === "cancelled" && plan.access === "full"));
   const secondOwnerNote = !plan.has_portal && (plan.status === "active" || plan.status === "past_due");
+  const promoFreeAccess = isPromoTrial(plan) && plan.access === "full";
+  const promoEnd = promoFreeAccess ? formatBillingDate(plan.trial_ends_at) : null;
 
   useEffect(() => () => request.current?.abort(), []);
 
@@ -143,10 +147,18 @@ export function PlanCard({
   return (
     <div className="min-w-0 space-y-4 rounded-xl border bg-card p-4 text-card-foreground sm:p-5">
       <div className="space-y-1">
-        <h3 className="text-base font-semibold">Vayu Cloud — $29 / month</h3>
-        <p className="text-sm text-muted-foreground">Flat monthly plan. Unlimited access. Cancel anytime.</p>
+        <h3 className="text-base font-semibold">
+          {promoFreeAccess ? "Vayu Cloud — Free access" : "Vayu Cloud — $29 / month"}
+        </h3>
+        <p className="text-sm text-muted-foreground">
+          {promoFreeAccess
+            ? promoEnd
+              ? `Free until ${promoEnd} — no credit card needed.`
+              : "Free access — no credit card needed."
+            : "Flat monthly plan. Unlimited access. Cancel anytime."}
+        </p>
       </div>
-      {plan.status === "trialing" && plan.access === "full" && (
+      {plan.status === "trialing" && plan.access === "full" && !promoFreeAccess && (
         <Badge variant="secondary" className="h-auto max-w-full whitespace-normal text-left">
           3-day free trial · Unlimited access · No credit card required
         </Badge>
@@ -180,9 +192,22 @@ export function PlanCard({
         <p className="text-sm text-muted-foreground">Only the workspace owner can upgrade. Ask them to open Settings → Billing.</p>
       )}
       {!hideActions && action && !askOwner && (
-        <Button type="button" disabled={pending} onClick={() => void openPage(action)} className="w-full sm:w-auto">
-          {pending ? "Opening…" : action === "portal" ? "Manage subscription" : "Upgrade for $29/mo"}
-        </Button>
+        <div className="space-y-2">
+          {promoFreeAccess && action === "checkout" && (
+            <p className="text-xs text-muted-foreground">
+              Subscribing now starts $29/mo billing immediately and does not add onto your remaining free days.
+            </p>
+          )}
+          <Button type="button" disabled={pending} onClick={() => void openPage(action)} className="w-full sm:w-auto">
+            {pending
+              ? "Opening…"
+              : action === "portal"
+                ? "Manage subscription"
+                : promoFreeAccess
+                  ? "Subscribe now ($29/mo)"
+                  : "Upgrade for $29/mo"}
+          </Button>
+        </div>
       )}
     </div>
   );
@@ -224,12 +249,17 @@ export function BillingNotice({
     );
   }
 
-  if (plan.status !== "trialing") return null;
+  if (!shouldShowTrialBanner(plan, now)) return null;
   const remaining = trialTimeLeft(plan.trial_ends_at, now);
+  const promo = isPromoTrial(plan);
   return (
     <div className={cn("flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border bg-card px-4 py-3 text-sm", className)}>
-      <p><strong>Free trial</strong>{remaining && ` · ${remaining}`}</p>
-      {!hideActions && plan.can_subscribe && <Button asChild size="sm" variant="outline"><Link href="/settings#billing">Upgrade ($29/mo)</Link></Button>}
+      <p><strong>{promo ? "Vayu Cloud free access" : "Free trial"}</strong>{remaining && ` · ${remaining}`}</p>
+      {!hideActions && plan.can_subscribe && (
+        <Button asChild size="sm" variant="outline">
+          <Link href="/settings#billing">{promo ? "View plan" : "Upgrade ($29/mo)"}</Link>
+        </Button>
+      )}
     </div>
   );
 }
@@ -378,12 +408,13 @@ export function BillingSection({
   const periodEnd = formatBillingDate(plan.current_period_end);
   const cancelling = (plan.status === "cancelled" && plan.access === "full")
     || (plan.status === "active" && plan.cancel_at_period_end);
+  const promo = isPromoTrial(plan);
   const status = cancelling ? (periodEnd ? `Cancels on ${periodEnd}` : "Cancelled") : {
     active: "Active",
     cancelled: "Cancelled",
     expired: "Trial ended",
     past_due: "Past due",
-    trialing: "Free trial",
+    trialing: promo ? "Free access" : "Free trial",
   }[plan.status];
 
   return (
@@ -392,7 +423,11 @@ export function BillingSection({
         <h2 id="billing-title" className="text-lg font-semibold">Billing</h2>
         <Badge variant="secondary">{status}</Badge>
       </div>
-      {plan.status === "trialing" && trialEnd && <p className="text-sm text-muted-foreground">Trial ends {trialEnd}.</p>}
+      {plan.status === "trialing" && trialEnd && (
+        <p className="text-sm text-muted-foreground">
+          {promo ? `Free until ${trialEnd} — no credit card needed.` : `Trial ends ${trialEnd}.`}
+        </p>
+      )}
       {plan.status === "active" && !cancelling && periodEnd && <p className="text-sm text-muted-foreground">Renews {periodEnd}.</p>}
       {checkoutReturn !== "none" && !incomplete && (
         <div className="flex flex-wrap items-center gap-3 rounded-lg border px-4 py-3 text-sm">

@@ -5,6 +5,7 @@ const managerSchema = z.object({
   enabled: z.literal(true),
   access,
   status: z.enum(["trialing", "active", "past_due", "cancelled", "expired"]).nullable(),
+  trial_source: z.enum(["standard", "promo"]).nullable().optional(),
   trial_ends_at: z.string().nullable(),
   current_period_end: z.string().nullable(),
   cancel_at_period_end: z.boolean(),
@@ -43,6 +44,20 @@ export function formatBillingDate(value: string | null) {
   return Number.isFinite(timestamp)
     ? new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" }).format(timestamp)
     : null;
+}
+
+const PROMO_BANNER_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
+
+export function isPromoTrial(plan: Pick<VisiblePlan, "status" | "trial_source">): boolean {
+  return plan.status === "trialing" && plan.trial_source === "promo";
+}
+
+/** Promo free-access users only see the top countdown banner in their final 14 days. */
+export function shouldShowTrialBanner(plan: VisiblePlan, now: number): boolean {
+  if (plan.status !== "trialing") return false;
+  if (!isPromoTrial(plan)) return true;
+  const remaining = (plan.trial_ends_at && now ? Date.parse(plan.trial_ends_at) : NaN) - now;
+  return Number.isFinite(remaining) && remaining <= PROMO_BANNER_WINDOW_MS;
 }
 
 export function trialTimeLeft(value: string | null, now: number) {

@@ -4,12 +4,14 @@ import type { UserClient } from "@/lib/api/http";
 
 /**
  * A workspace's billing state, from get_workspace_billing (migration
- * 20261223175727_workspace_billing). An editor's row has `access` and NULLs.
+ * 20261225120543_promo_invites). An editor's row has `access` and NULLs.
  */
 
 export const BILLING_STATUSES = ["trialing", "active", "past_due", "cancelled", "expired"] as const;
 export type BillingStatus = (typeof BILLING_STATUSES)[number];
 export type BillingAccess = "full" | "paused";
+/** Where the free period comes from: the 3-day trial or a promo invite. */
+export const TRIAL_SOURCES = ["standard", "promo"] as const;
 
 const accessSchema = z.enum(["full", "paused"]);
 const timestampSchema = z.iso.datetime({ offset: true });
@@ -24,6 +26,8 @@ const managerRowSchema = z.strictObject({
   cancel_at_period_end: z.boolean(),
   has_portal: z.boolean(),
   billed_in_other_workspace: z.boolean(),
+  // Not returned by a database without Migration 30.
+  trial_source: z.enum(TRIAL_SOURCES).nullable().default(null),
 });
 
 /** Anything but NULL beside `access` is a leak, and fails the parse. */
@@ -37,6 +41,7 @@ const editorRowSchema = z.strictObject({
   cancel_at_period_end: z.null(),
   has_portal: z.null(),
   billed_in_other_workspace: z.null(),
+  trial_source: z.null().default(null),
 });
 
 const rowsSchema = z.tuple([z.union([managerRowSchema, editorRowSchema])]);

@@ -15,10 +15,12 @@ export function SignOut({ next }: { next?: string }) {
 
 /** Split-screen frame for every signed-out and pre-workspace page. */
 export function AccessCard({
+  eyebrow,
   title,
   description,
   children,
 }: {
+  eyebrow?: React.ReactNode;
   title: string;
   description: string;
   children: React.ReactNode;
@@ -28,6 +30,7 @@ export function AccessCard({
       <div className={styles.side}>
         <div className={styles.column}>
           <header className={styles.header}>
+            {eyebrow && <div className="mb-4 flex justify-center">{eyebrow}</div>}
             <h1 className={styles.title}>{title}</h1>
             <p className={styles.description}>{description}</p>
           </header>

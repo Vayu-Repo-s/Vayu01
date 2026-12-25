@@ -204,6 +204,45 @@ describe("billing visibility", () => {
       expect(formatted).not.toMatch(/billing|plan|upgrade|trial/i);
     }
   });
+
+  it("handles promo free access: hides top banner until <= 14 days and updates Settings copy", () => {
+    const promoFar: VisiblePlan = {
+      ...plan,
+      trial_source: "promo",
+      trial_ends_at: "2027-12-24T12:00:00Z", // 365 days after 2026-12-24
+    };
+    const promo15Days: VisiblePlan = {
+      ...plan,
+      trial_source: "promo",
+      trial_ends_at: "2027-01-08T12:00:01Z", // > 14 days
+    };
+    const promo14Days: VisiblePlan = {
+      ...plan,
+      trial_source: "promo",
+      trial_ends_at: "2027-01-07T12:00:00Z", // exactly 14 days
+    };
+
+    expect(parseBilling(promoFar, false)).toEqual({ kind: "editor", access: "full" });
+    expect(notice(promoFar)).toBe("");
+    expect(notice(promo15Days)).toBe("");
+
+    const nearBanner = notice(promo14Days);
+    expect(nearBanner).toContain("Vayu Cloud free access");
+    expect(nearBanner).toContain("14 days left");
+    expect(nearBanner).toContain('href="/settings#billing"');
+
+    const sectionHtml = renderToStaticMarkup(createElement(BillingSection, {
+      plan: promoFar,
+      workspaceId: 5,
+      checkoutReturn: "none",
+      refresh: vi.fn(),
+    }));
+    expect(sectionHtml).toContain("Vayu Cloud — Free access");
+    expect(sectionHtml).toContain("Free until Dec 24, 2027 — no credit card needed.");
+    expect(sectionHtml).toContain("starts $29/mo billing immediately and does not add onto your remaining free days");
+    expect(sectionHtml).not.toContain("3-day free trial");
+    expect(sectionHtml).not.toMatch(/Vayu Pro/i);
+  });
 });
 
 describe("billing requests", () => {

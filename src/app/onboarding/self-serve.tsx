@@ -5,10 +5,11 @@ import { Button } from "@/components/ui/button";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { beginRequest, type ActiveRequest } from "@/lib/request-lifecycle";
+import { promoUnavailableCopy } from "@/app/claim/[code]/model";
 
 export type CreateWorkspaceResult =
   | { kind: "ok"; workspaceId: number }
-  | { kind: "error"; message: string };
+  | { kind: "error"; message: string; promoCleared?: boolean };
 
 export async function createWorkspace(
   name: string,
@@ -43,6 +44,34 @@ export async function createWorkspace(
     }
     if (response.status === 403 && error?.reason === "email_unconfirmed") {
       return { kind: "error", message: "Confirm your email address, then try again." };
+    }
+    if (response.status === 409 && error?.reason === "promo_unavailable") {
+      const promoReason =
+        error?.promo_reason === "expired" ||
+        error?.promo_reason === "exhausted" ||
+        error?.promo_reason === "revoked" ||
+        error?.promo_reason === "invalid"
+          ? error.promo_reason
+          : "invalid";
+      return {
+        kind: "error",
+        message: `${promoUnavailableCopy(promoReason)} Your workspace wasn't created. Click Create workspace again to start a 3-day free trial instead.`,
+        promoCleared: true,
+      };
+    }
+    if (response.status === 409 && error?.reason === "promo_already_claimed") {
+      return {
+        kind: "error",
+        message:
+          "Your account has already used a free trial or invite offer, so this invite couldn't be applied. Your workspace wasn't created — click Create workspace again to continue without it.",
+        promoCleared: true,
+      };
+    }
+    if (response.status === 429 && error?.reason === "promo_throttled") {
+      return {
+        kind: "error",
+        message: "Too many invite attempts. Please wait a few minutes and try again.",
+      };
     }
     return { kind: "error", message: "Could not create your workspace. Please try again." };
   } catch {

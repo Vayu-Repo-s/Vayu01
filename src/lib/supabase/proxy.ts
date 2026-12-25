@@ -9,6 +9,7 @@ function isPublicPath(pathname: string): boolean {
   return (
     pathname === "/invite" ||
     pathname === "/join" ||
+    pathname.startsWith("/claim/") ||
     PUBLIC_PATH_PREFIXES.some((prefix) => pathname.startsWith(prefix))
   );
 }

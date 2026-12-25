@@ -5,6 +5,7 @@ const getClaims = vi.hoisted(() => vi.fn());
 const listMyMemberships = vi.hoisted(() => vi.fn());
 const fromMock = vi.hoisted(() => vi.fn());
 const ioMock = vi.hoisted(() => vi.fn(async () => undefined));
+const getClaimedPromoOffer = vi.hoisted(() => vi.fn());
 
 vi.mock("next/cache", () => ({ io: ioMock }));
 vi.mock("next/navigation", () => ({
@@ -16,6 +17,7 @@ vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => ({ auth: { getClaims }, from: fromMock }),
 }));
 vi.mock("@/lib/workspaces/membership", () => ({ listMyMemberships }));
+vi.mock("@/lib/promo/promo", () => ({ getClaimedPromoOffer }));
 
 import { OnboardingGate } from "./gate";
 
@@ -35,6 +37,7 @@ describe("/onboarding gate", () => {
     vi.clearAllMocks();
     getClaims.mockResolvedValue({ data: { claims: { sub: "user-1", email: "a@example.com" } } });
     listMyMemberships.mockResolvedValue([]);
+    getClaimedPromoOffer.mockResolvedValue({ kind: "none" });
     mockOpenOnboardingRows([]);
   });
 
@@ -94,5 +97,15 @@ describe("/onboarding gate", () => {
     expect(html).toContain('href="/join"');
     expect(html).toContain('href="/invite"');
     expect(html).toContain("Sign out");
+  });
+
+  it("shows the claimed promo offer on Step 1 when billing is enabled", async () => {
+    vi.stubEnv("BILLING_ENABLED", "true");
+    getClaimedPromoOffer.mockResolvedValue({ kind: "available", freeDays: 365 });
+    const html = renderToStaticMarkup(await OnboardingGate());
+    expect(html).toContain("12 months free Vayu Cloud applied");
+    expect(html).toContain("no credit card needed");
+    expect(html).toContain("Remove");
+    expect(html).not.toContain("3-day free trial");
   });
 });
