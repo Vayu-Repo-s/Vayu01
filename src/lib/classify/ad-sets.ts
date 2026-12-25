@@ -126,7 +126,7 @@ async function loadState(db: Db, workspaceId: number): Promise<LoadedState> {
         .from("ad_sets")
         .select("id, campaign_id, name, campaigns!inner(meta_connections!inner(id))")
         .eq("workspace_id", workspaceId)
-        .not("campaigns.meta_connections.access_token_secret_id", "is", null)
+        .neq("campaigns.meta_connections.provider", "csv_only")
         .order("id")
         .range(from, to),
     ),

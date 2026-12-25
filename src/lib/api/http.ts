@@ -176,18 +176,17 @@ function parseBody<T>(body: unknown, schema: z.ZodType<T>): BodyResult<T> {
  * covers both "doesn't exist" and "not allowed" without leaking which.
  * A user may manage several workspaces: when the request names the one it is
  * for, a connection of any other workspace is "not found" too.
- * The Vault secret id is reduced to `mode`, so routes can't return it.
+ * The Vault secret id is never read; `mode` says whether Meta can be called.
  */
 export async function findManageableConnection(supabase: UserClient, connectionId: number, workspaceId?: number) {
   const query = supabase
     .from("meta_connections")
-    .select("id, workspace_id, ad_account_id, currency, status, access_token_secret_id")
+    .select("id, workspace_id, ad_account_id, currency, status, provider")
     .eq("id", connectionId);
   const { data, error } = await (workspaceId === undefined ? query : query.eq("workspace_id", workspaceId)).maybeSingle();
   if (error) return { kind: "error" as const, response: apiError("server_error", "Could not load the connection.") };
   if (data === null) return { kind: "error" as const, response: apiError("not_found", "Connection not found.") };
-  const { access_token_secret_id, ...connection } = data;
-  return { kind: "ok" as const, connection: { ...connection, mode: connectionMode(access_token_secret_id) } };
+  return { kind: "ok" as const, connection: { ...data, mode: connectionMode(data.provider) } };
 }
 
 export type WorkspaceRole = "owner" | "admin" | "editor";

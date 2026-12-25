@@ -87,7 +87,7 @@ describe("classifyWorkspaceAdSets", () => {
     expect(fake.calls).toEqual([]);
   });
 
-  it("reads only ad sets of accounts with a saved token, so CSV-only names never reach TypeSafe", async () => {
+  it("reads only ad sets of accounts read from Meta, so CSV-only names never reach TypeSafe", async () => {
     const fake = world({ adSets: [] });
     const fetchImpl = fetchReturning(() => reply(0.92, "editor_500", 0.9));
     await classifyWorkspaceAdSets({ workspaceId: WS, apiKey: KEY, db: asDb(fake), fetchImpl });
@@ -95,7 +95,7 @@ describe("classifyWorkspaceAdSets", () => {
     expect(reads.length).toBeGreaterThan(0);
     for (const read of reads) {
       expect(read.columns).toContain("campaigns!inner(meta_connections!inner(id))");
-      expect(read.filters).toContainEqual({ method: "not", args: ["campaigns.meta_connections.access_token_secret_id", "is", null] });
+      expect(read.filters).toContainEqual({ method: "neq", args: ["campaigns.meta_connections.provider", "csv_only"] });
     }
     expect(fetchImpl).not.toHaveBeenCalled();
   });

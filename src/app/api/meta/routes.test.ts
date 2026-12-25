@@ -135,7 +135,7 @@ describe("GET /api/meta/connections hydration fields", () => {
     next_sync_allowed_at: null,
     last_manual_sync_at: null,
     token_expires_at: null,
-    access_token_secret_id: "vault-secret-uuid",
+    provider: "meta_token",
   });
   const connectionOf = (call: FakeCall) => call.filters.find((f) => f.args[0] === "connection_id" || f.args[0] === "campaigns.connection_id")?.args[1];
 
@@ -169,9 +169,11 @@ describe("GET /api/meta/connections hydration fields", () => {
         }),
         expect.objectContaining({ id: 2, has_token: true, pending_hydration_count: 0, last_hydration_note: null }),
       ],
+      zernio_enabled: false,
+      zernio_pending_removal: false,
     });
-    expect(JSON.stringify(body)).not.toContain("vault-secret-uuid");
-    expect(JSON.stringify(body)).not.toContain("access_token_secret_id");
+    // The Vault secret id isn't even read.
+    expect(user.calls.map((c) => c.columns ?? "").join()).not.toContain("access_token_secret_id");
 
     // The count is a head-only exact count of ads still missing metadata, through the campaign's connection.
     const count = user.calls.find((c) => c.table === "ads" && connectionOf(c) === 1);
@@ -207,6 +209,8 @@ describe("GET /api/meta/connections hydration fields", () => {
         expect.objectContaining({ id: 1, last_hydration_note: "Stopped: 5 ads in a row could not be read." }),
         expect.objectContaining({ id: 2, last_hydration_note: null }),
       ],
+      zernio_enabled: false,
+      zernio_pending_removal: false,
     });
   });
 

@@ -8,12 +8,14 @@ import { evaluateManualSync, manualSyncClaimCutoffs } from "@/lib/meta/sync-guar
 import { runMetaSync } from "@/lib/meta/sync-service";
 import { captureServerException, reportServerError } from "@/lib/monitoring/posthog-server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { isZernioEnabled, zernioDisabledResponse } from "@/lib/zernio/env";
 
 /**
  * POST /api/meta/sync (Owner/Admin): "Sync now".
  * Body: { connection_id, workspace_id? } (with workspace_id, a connection of
  * another workspace is a 404, even one the caller also manages)
- * A CSV-only account (no token) is a 422 with reason `csv_only`.
+ * A CSV-only account is a 422 with reason `csv_only`; a "Connect Meta" account
+ * on a server without `ZERNIO_API_KEY` a 503 with reason `zernio_disabled`.
  *
  * Claims the connection with one conditional UPDATE (5-minute cooldown on
  * last_manual_sync_at, Meta backoff via next_sync_allowed_at, no overlapping
@@ -49,6 +51,7 @@ export async function POST(request: NextRequest) {
   if (paused !== null) return paused;
   // Before the admin client or any provider call, so nothing changes.
   if (found.connection.mode === "csv_only") return apiError("unprocessable", CSV_ONLY_MESSAGE, { reason: "csv_only" });
+  if (found.connection.provider === "zernio" && !isZernioEnabled()) return zernioDisabledResponse();
   const connectionId = found.connection.id;
 
   const now = new Date();

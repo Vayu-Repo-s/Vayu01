@@ -75,7 +75,7 @@ describe("runMetaSync", () => {
       if (call.op === "rpc") return { data: "meta-token", error: null };
       if (call.table === "meta_connections" && call.op === "select") {
         return {
-          data: { id: 1, workspace_id: 10, ad_account_id: "act_123", currency: "INR", timezone_name: "Asia/Kolkata", access_token_secret_id: "s" },
+          data: { id: 1, workspace_id: 10, ad_account_id: "act_123", currency: "INR", timezone_name: "Asia/Kolkata", provider: "meta_token" },
           error: null,
         };
       }

@@ -371,7 +371,6 @@ describe("management screens redesign", () => {
     expect(html).toContain("Pilot Client");
     expect(html).toContain("CSV-only");
     expect(html).toContain("Manual CSV import · No automatic sync");
-    expect(html).toContain("No automatic sync. Upload Ads Manager exports in CSV import and link ads manually in Assign.");
     expect(html).not.toContain("never_synced");
     expect(html).not.toContain("Last sync failed");
     expect(html).not.toContain("bg-destructive/12");
@@ -381,7 +380,7 @@ describe("management screens redesign", () => {
     expect(html).toContain(">Import CSV<");
     expect(html).toContain("act_100 · Pilot Client (CSV-only)");
     expect(html).toContain(
-      "Verify the destination account name and ID before importing — an imported CSV cannot be moved to another account from the UI.",
+      "Double-check the account before importing — imported rows stay in this account.",
     );
     // Account with csv_import: false is excluded from CSV import selector
     expect(html).not.toContain("act_200 · Blocked Account (CSV-only)");

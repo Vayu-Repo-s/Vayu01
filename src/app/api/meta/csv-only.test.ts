@@ -25,7 +25,7 @@ const row = (secretId: string | null) => ({
   display_name: null,
   currency: "INR",
   status: "never_synced",
-  access_token_secret_id: secretId,
+  provider: secretId === null ? "csv_only" : "meta_token",
 });
 
 /** What PostgREST returns when private.ad_tree_guard_parent refuses an upsert. */
@@ -84,6 +84,7 @@ describe("POST /api/meta/connections, CSV-only", () => {
     const body: unknown = await response.json();
     expect(body).toEqual({
       connection: expect.objectContaining({ id: 1, has_token: false, mode: "csv_only", capabilities: CSV_ONLY_CAPABILITIES }),
+      zernio_access_removed: null,
     });
     expect(JSON.stringify(body)).not.toContain("access_token_secret_id");
     expect(writes(user)).toHaveLength(1);
@@ -201,6 +202,8 @@ describe("GET /api/meta/connections", () => {
         }),
         expect.objectContaining({ id: 2, has_token: true, mode: "api", capabilities: API_CAPABILITIES, pending_hydration_count: 7 }),
       ],
+      zernio_enabled: false,
+      zernio_pending_removal: false,
     });
     expect(JSON.stringify(body)).not.toContain(SECRET_ID);
     expect(state.user.calls.filter((c) => c.table === "ads")).toHaveLength(1);

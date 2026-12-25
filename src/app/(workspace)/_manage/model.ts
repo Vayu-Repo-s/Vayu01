@@ -281,6 +281,21 @@ export function problem(
       "This file has ads that belong to another ad account in this workspace. Choose that account, or export the right one."
     );
   }
+  if (status === 409 && error?.reason === "zernio_reconnect_required") {
+    return error.message || "Your Meta sign-in expired. Click Connect Meta to sign in again.";
+  }
+  if (status === 409 && error?.reason === "zernio_not_connected") {
+    return error.message || "Sign in with Connect Meta first.";
+  }
+  if (status === 409 && error?.reason === "sync_running") {
+    return error.message || "A sync is running for this ad account. Try again when it has finished.";
+  }
+  if (status === 409 && error?.reason === "currency_mismatch") {
+    return error.message || "This ad account's saved history is in another currency.";
+  }
+  if (status === 422 && error?.reason === "ad_account_unavailable") {
+    return error.message || "The connected Meta login can't read this ad account.";
+  }
   if (status === 422 && error?.reason === "active_billing_payer") {
     return (
       error.message ||
@@ -300,11 +315,28 @@ export function problem(
         ? "Too many photo uploads. Wait a few minutes and retry."
         : `Too many photo uploads. Try again in ${waitLabel(wait)}.`;
     }
+    if (error?.reason === "zernio_throttled") {
+      return wait === null
+        ? "Meta asked us to slow down. Wait a minute and retry."
+        : `Meta asked us to slow down. Try again in ${waitLabel(wait)}.`;
+    }
     // Meta's own rate limit pauses the sync; nothing resumes it until someone clicks Sync now again.
     const lead = error?.code === "throttled" ? "Paused by Meta's rate limit." : "Sync is temporarily limited.";
     return wait === null
       ? `${lead} Wait a few minutes and retry.`
       : `${lead} Try again in ${waitLabel(wait)}.`;
+  }
+  if (status === 502 && error?.reason === "zernio_failed") {
+    return error.message || "Meta could not be reached. Try again.";
+  }
+  if (status === 503 && error?.reason === "zernio_disabled") {
+    return error.message || "Connect Meta isn't set up on this server.";
+  }
+  if (status === 503 && error?.reason === "app_url_missing") {
+    return error.message || "Set APP_URL on this server to use Connect Meta.";
+  }
+  if (status === 503 && error?.reason === "zernio_unavailable") {
+    return error.message || "Connect Meta is temporarily unavailable. Try again shortly.";
   }
   if (secret) return "Could not save the account. Check the account ID, currency and access token.";
   const details = error?.issues?.map(formatIssue) ?? error?.errors ?? [];

@@ -107,6 +107,7 @@ export function ModalDialog({
   description,
   className,
   preventDismiss = false,
+  disableCloseButton = false,
   children,
 }: {
   open: boolean;
@@ -115,6 +116,7 @@ export function ModalDialog({
   description?: string;
   className?: string;
   preventDismiss?: boolean;
+  disableCloseButton?: boolean;
   children: ReactNode;
 }) {
   const openerRef = useRef<HTMLElement | null>(null);
@@ -173,7 +175,8 @@ export function ModalDialog({
             </div>
             <DialogPrimitive.Close
               aria-label="Close dialog"
-              className="-mr-1 -mt-1 inline-grid size-8 shrink-0 cursor-pointer place-items-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              disabled={disableCloseButton}
+              className="-mr-1 -mt-1 inline-grid size-8 shrink-0 cursor-pointer place-items-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
             >
               <X aria-hidden size={16} />
             </DialogPrimitive.Close>

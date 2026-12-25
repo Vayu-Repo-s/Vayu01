@@ -3,22 +3,41 @@
 import { NativeSelect } from "./native-select";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { usePathname, useRouter } from "next/navigation";
-import { Plus, RefreshCw, Upload } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { ChevronDown, FileSpreadsheet, Link2, Plus, RefreshCw, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { trackEvent } from "@/instrumentation-client";
 import type { WorkspaceRole } from "@/lib/api/http";
 import {
   connectionCapabilities,
+  connectionMode,
   type MetaConnectionCapabilities,
   type MetaConnectionMode,
+  type MetaConnectionProvider,
 } from "@/lib/meta/connection-mode";
+import { beginRequest, type ActiveRequest } from "@/lib/request-lifecycle";
 import { cn } from "@/lib/utils";
 import type { EditableSettings } from "@/lib/workspaces/settings";
 import { connectionBody, csvFileError, settingsPatch, syncBannerStale } from "./model";
 import { SectionTabs, type SectionTabItem } from "./section-tabs";
-import { api, Control, grid, Panel, selectClass, useAction, useResource } from "./shared";
+import { api, ApiError, Control, grid, Panel, selectClass, useAction, useResource } from "./shared";
+import {
+  disconnectSuccessMessage,
+  hasZernioReturnParams,
+  parseZernioReturnParams,
+  PENDING_REMOVAL_MESSAGE,
+  PENDING_REMOVAL_RETRY_FAILED,
+  PENDING_REMOVAL_SUCCESS,
+  removeZernioAccess,
+  startConnectedAccountSync,
+  startZernioConnect,
+  stripZernioQueryParams,
+} from "./zernio";
+import {
+  DisconnectConnectionModal,
+  ZernioAccountPickerModal,
+  type ZernioConnectedAccount,
+} from "./zernio-picker";
 
 type Account = {
   id: number;
@@ -26,6 +45,7 @@ type Account = {
   display_name: string | null;
   currency: string | null;
   has_token: boolean;
+  provider?: MetaConnectionProvider;
   mode?: MetaConnectionMode;
   capabilities?: MetaConnectionCapabilities;
   status: string;
@@ -49,27 +69,55 @@ type Summary = {
 
 type SettingsTab = "accounts" | "csv" | "scoring";
 
-export function connectionModeOf(a: Pick<Account, "mode" | "has_token">): MetaConnectionMode {
-  return a.mode ?? (a.has_token ? "api" : "csv_only");
+export function connectionProviderOf(
+  a: Pick<Account, "provider" | "mode" | "has_token">,
+): MetaConnectionProvider {
+  if (a.provider) return a.provider;
+  if (a.mode === "csv_only") return "csv_only";
+  return a.has_token ? "meta_token" : "csv_only";
+}
+
+export function connectionModeOf(
+  a: Pick<Account, "provider" | "mode" | "has_token">,
+): MetaConnectionMode {
+  if (a.mode) return a.mode;
+  if (a.provider) return connectionMode(a.provider);
+  return a.has_token ? "api" : "csv_only";
 }
 
 export function connectionCapabilitiesOf(
-  a: Pick<Account, "mode" | "has_token" | "capabilities">,
+  a: Pick<Account, "provider" | "mode" | "has_token" | "capabilities">,
 ): MetaConnectionCapabilities {
   return a.capabilities ?? connectionCapabilities(connectionModeOf(a));
 }
 
-function accountStatusTone(status: string): string {
-  if (status === "syncing") return "bg-sidebar-accent text-sidebar-accent-foreground";
+export function connectionSourceLabel(
+  a: Pick<Account, "provider" | "mode" | "has_token">,
+): string {
+  const provider = connectionProviderOf(a);
+  if (provider === "zernio") return "Connected via Meta";
+  if (provider === "meta_token") return "Token saved";
+  return "No token";
+}
+
+function accountStatusDot(status: string): string {
+  if (status === "syncing") return "bg-amber-500";
+  if (status === "active" || status === "connected" || status === "ok") return "bg-emerald-500";
+  if (status === "error" || status === "failed" || status === "invalid") return "bg-destructive";
+  return "bg-muted-foreground/50";
+}
+
+function accountStatusTextTone(status: string): string {
+  if (status === "syncing") return "text-amber-700 dark:text-amber-300";
   if (status === "active" || status === "connected" || status === "ok")
-    return "bg-emerald-500/12 text-emerald-700";
-  if (status === "error" || status === "failed" || status === "invalid")
-    return "bg-destructive/12 text-destructive";
-  return "bg-muted text-muted-foreground";
+    return "text-emerald-700 dark:text-emerald-400";
+  if (status === "error" || status === "failed" || status === "invalid") return "text-destructive";
+  return "text-muted-foreground";
 }
 
 function accountStatusLabel(status: string): string {
-  return status === "never_synced" ? "Not synced yet" : status;
+  if (status === "never_synced") return "Not synced yet";
+  return status.charAt(0).toUpperCase() + status.slice(1);
 }
 
 /** The connection card's second line: a failed first sync is not "No sync yet". */
@@ -116,11 +164,19 @@ export function metaSyncPayload(connectionId: number, workspaceId: number) {
 export function Setup({ workspace, base, role }: { workspace: number; base: string; role?: WorkspaceRole }) {
   const router = useRouter();
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   const [tab, setTab] = useState<SettingsTab>("accounts");
-  const accounts = useResource<{ connections: Account[] }>(
-    "/api/meta/connections?workspace_id=" + workspace,
-  );
+  const accounts = useResource<{
+    connections: Account[];
+    zernio_enabled?: boolean;
+    zernio_pending_removal?: boolean;
+  }>("/api/meta/connections?workspace_id=" + workspace);
   const connections = accounts.data?.connections ?? [];
+  const zernioEnabled = Boolean(accounts.data?.zernio_enabled);
+  const latestAccountsDataRef = useRef(accounts.data);
+  useEffect(() => {
+    latestAccountsDataRef.current = accounts.data;
+  }, [accounts.data]);
   const action = useAction();
   const [started, setStarted] = useState<{ id: number; name: string; baseline: unknown } | null>(null);
   if (started && syncBannerStale({ started, data: accounts.data })) setStarted(null);
@@ -128,11 +184,75 @@ export function Setup({ workspace, base, role }: { workspace: number; base: stri
   const [adding, setAdding] = useState(false);
   const [formMode, setFormMode] = useState<MetaConnectionMode>("csv_only");
   const [selectedCsvConnectionId, setSelectedCsvConnectionId] = useState("");
+  const [pendingPick, setPendingPick] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [returnBanner, setReturnBanner] = useState<{
+    kind: "error" | "wrong_workspace";
+    message: string;
+    canReconnect: boolean;
+  } | null>(null);
+  const [disconnectTarget, setDisconnectTarget] = useState<Account | null>(null);
+  const [localPendingRemoval, setLocalPendingRemoval] = useState(false);
+  const [pendingRemovalClearedForData, setPendingRemovalClearedForData] = useState<unknown>(null);
+  const [pendingRemovalError, setPendingRemovalError] = useState<string | null>(null);
+  const [zernioBusy, setZernioBusy] = useState(false);
+  const [zernioError, setZernioError] = useState<string | null>(null);
+  const zernioBusyRef = useRef(false);
+  const zernioRequestRef = useRef<ActiveRequest | null>(null);
   const tokenInput = useRef<HTMLInputElement>(null);
 
   const editingMode = editing ? connectionModeOf(editing) : null;
+  const editingProvider = editing ? connectionProviderOf(editing) : null;
   const activeMode: MetaConnectionMode = editingMode === "api" ? "api" : formMode;
   const canChooseMode = !editing || editingMode === "csv_only";
+
+  const searchKey = searchParams.toString();
+  const [handledSearch, setHandledSearch] = useState<string | null>(null);
+  if (handledSearch !== searchKey) {
+    setHandledSearch(searchKey);
+    const intent = parseZernioReturnParams(searchParams, workspace);
+    if (intent.selectIntegrations) setTab("accounts");
+    if (intent.kind === "pick") {
+      setPendingPick(true);
+    } else if (intent.kind === "wrong_workspace") {
+      setPendingPick(false);
+      setReturnBanner({ kind: "wrong_workspace", message: intent.message, canReconnect: false });
+    } else if (intent.kind === "error") {
+      setPendingPick(false);
+      setReturnBanner({ kind: "error", message: intent.message, canReconnect: intent.canReconnect });
+    }
+  }
+
+  if (pendingPick && accounts.data !== undefined) {
+    setPendingPick(false);
+    if (accounts.data.zernio_enabled) {
+      setReturnBanner(null);
+      setPickerOpen(true);
+    }
+  }
+
+  const showPendingRemoval =
+    localPendingRemoval ||
+    (Boolean(accounts.data?.zernio_pending_removal) &&
+      accounts.data !== pendingRemovalClearedForData);
+
+  useEffect(() => {
+    if (hasZernioReturnParams(searchParams) && typeof window !== "undefined") {
+      window.history.replaceState(
+        window.history.state,
+        "",
+        stripZernioQueryParams(window.location.href),
+      );
+    }
+  }, [searchParams]);
+
+  useEffect(() => {
+    return () => {
+      zernioRequestRef.current?.abort();
+      zernioRequestRef.current = null;
+      zernioBusyRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     const input = tokenInput.current;
@@ -151,7 +271,123 @@ export function Setup({ workspace, base, role }: { workspace: number; base: stri
     return () => clearInterval(timer);
   }, [syncing, reload]);
 
-  const showForm = adding || editing !== null || (accounts.data !== undefined && connections.length === 0);
+  async function handleStartZernio(reconnect = false) {
+    if (zernioBusyRef.current) return;
+    zernioBusyRef.current = true;
+    setZernioBusy(true);
+    setZernioError(null);
+    action.clear();
+    const req = beginRequest();
+    zernioRequestRef.current = req;
+    try {
+      const { url } = await startZernioConnect({ workspaceId: workspace, reconnect, signal: req.signal });
+      if (req.signal.aborted) return;
+      req.finish();
+      window.location.assign(url);
+    } catch (error) {
+      if (req.signal.aborted) return;
+      setZernioError(
+        error instanceof ApiError
+          ? error.message
+          : "Could not complete the request. Check your connection and try again.",
+      );
+      zernioBusyRef.current = false;
+      setZernioBusy(false);
+    } finally {
+      req.finish();
+      if (zernioRequestRef.current === req) zernioRequestRef.current = null;
+    }
+  }
+
+  function handleZernioConnected(connection: ZernioConnectedAccount) {
+    setPickerOpen(false);
+    setReturnBanner(null);
+    setZernioError(null);
+    setLocalPendingRemoval(false);
+    setPendingRemovalError(null);
+    void action.run(async () => {
+      try {
+        await startConnectedAccountSync({ connection, workspaceId: workspace });
+        trackEvent({ event: "meta_sync_started", role, route: pathname, source: "page" });
+        setStarted({
+          id: connection.id,
+          name: connection.display_name ?? connection.ad_account_id,
+          baseline: latestAccountsDataRef.current,
+        });
+        reload();
+      } catch (error) {
+        reload();
+        throw error;
+      }
+    }, "Starting sync…");
+  }
+
+  function handleDisconnected(
+    result: { connection: ZernioConnectedAccount; zernio_access_removed: boolean | null },
+  ) {
+    setDisconnectTarget(null);
+    setZernioError(null);
+    reload();
+    if (result.zernio_access_removed === false) {
+      setLocalPendingRemoval(true);
+      setPendingRemovalClearedForData(null);
+      setPendingRemovalError(null);
+      action.clear();
+      return;
+    }
+    setLocalPendingRemoval(false);
+    setPendingRemovalError(null);
+    const msg = disconnectSuccessMessage(result.zernio_access_removed);
+    if (msg) {
+      void action.run(async () => msg, "Updating…");
+    }
+  }
+
+  async function handleFinishRemovingAccess() {
+    if (zernioBusyRef.current) return;
+    zernioBusyRef.current = true;
+    setZernioBusy(true);
+    setZernioError(null);
+    setPendingRemovalError(null);
+    const req = beginRequest();
+    zernioRequestRef.current = req;
+    try {
+      const result = await removeZernioAccess({ workspaceId: workspace, signal: req.signal });
+      if (req.signal.aborted) return;
+      req.finish();
+      if (result.zernio_access_removed) {
+        setLocalPendingRemoval(false);
+        setPendingRemovalClearedForData(latestAccountsDataRef.current);
+        setPendingRemovalError(null);
+        reload();
+        void action.run(async () => PENDING_REMOVAL_SUCCESS, "Updating…");
+      } else {
+        setLocalPendingRemoval(true);
+        setPendingRemovalClearedForData(null);
+        setPendingRemovalError(PENDING_REMOVAL_RETRY_FAILED);
+      }
+    } catch (error) {
+      if (req.signal.aborted) return;
+      setPendingRemovalError(
+        error instanceof ApiError
+          ? error.message
+          : "Could not complete the request. Check your connection and try again.",
+      );
+    } finally {
+      req.finish();
+      if (zernioRequestRef.current === req) zernioRequestRef.current = null;
+      zernioBusyRef.current = false;
+      setZernioBusy(false);
+    }
+  }
+
+  const showForm =
+    adding ||
+    editing !== null ||
+    (accounts.data !== undefined && connections.length === 0 && !zernioEnabled);
+  const showConnectEmpty =
+    accounts.data !== undefined && connections.length === 0 && zernioEnabled && !showForm;
+  const anyBusy = action.busy || zernioBusy;
 
   const tabs: SectionTabItem<SettingsTab>[] = [
     {
@@ -178,38 +414,42 @@ export function Setup({ workspace, base, role }: { workspace: number; base: stri
         role="tabpanel"
         aria-labelledby="settings-tab-accounts"
         hidden={tab !== "accounts"}
-        className="flex min-w-0 flex-col gap-4"
+        className="flex min-w-0 flex-col gap-5"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <h2 className="text-base font-semibold">Meta ad accounts</h2>
-            <p className="text-sm text-muted-foreground">
-              Add a CSV-only account for manual Ads Manager imports (no token needed), or connect an account
-              with an <code className="text-xs">ads_read</code> token for automatic sync.
+            <h2 className="text-base font-semibold tracking-tight">Meta ad accounts</h2>
+            <p className="mt-0.5 text-sm text-muted-foreground">
+              {zernioEnabled
+                ? "Connect your Meta ad account to sync ads automatically, or import CSV exports."
+                : "Connect a Meta ad account for automatic sync, or add a CSV-only account."}
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" size="sm" onClick={reload}>
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={reload}
+              disabled={anyBusy}
+              className="text-muted-foreground hover:text-foreground"
+            >
               <RefreshCw aria-hidden size={14} />
               Refresh
             </Button>
-            {!showForm && (
-              <>
+            {!showForm && !showConnectEmpty && (
+              zernioEnabled ? (
                 <Button
-                  variant="outline"
                   size="sm"
-                  onClick={() => {
-                    action.clear();
-                    edit(null);
-                    setFormMode("csv_only");
-                    setAdding(true);
-                  }}
+                  disabled={anyBusy}
+                  onClick={() => void handleStartZernio(false)}
                 >
-                  <Upload aria-hidden size={14} />
-                  Add CSV-only account
+                  <Link2 aria-hidden size={14} />
+                  {zernioBusy ? "Opening Meta…" : "Connect Meta account"}
                 </Button>
+              ) : (
                 <Button
                   size="sm"
+                  disabled={anyBusy}
                   onClick={() => {
                     action.clear();
                     edit(null);
@@ -220,10 +460,138 @@ export function Setup({ workspace, base, role }: { workspace: number; base: stri
                   <Plus aria-hidden size={15} />
                   Connect account
                 </Button>
-              </>
+              )
             )}
           </div>
         </div>
+
+        {returnBanner && (
+          <div
+            role={returnBanner.kind === "error" ? "alert" : "status"}
+            className={cn(
+              "flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm",
+              returnBanner.kind === "error"
+                ? "border-destructive/30 bg-destructive/5 text-destructive"
+                : "border-border bg-card text-foreground",
+            )}
+          >
+            <p className="min-w-0 flex-1 wrap-anywhere">{returnBanner.message}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              {returnBanner.canReconnect && (
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={anyBusy}
+                  onClick={() => void handleStartZernio(true)}
+                >
+                  {zernioBusy ? "Opening Meta…" : "Reconnect"}
+                </Button>
+              )}
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => setReturnBanner(null)}
+              >
+                Dismiss
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {showPendingRemoval && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-950 dark:text-amber-200"
+          >
+            <div className="min-w-0 flex-1 space-y-1">
+              <p className="wrap-anywhere">{PENDING_REMOVAL_MESSAGE}</p>
+              {pendingRemovalError && (
+                <p className="text-xs text-destructive wrap-anywhere">{pendingRemovalError}</p>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={anyBusy}
+                onClick={() => void handleFinishRemovingAccess()}
+              >
+                {zernioBusy ? "Removing…" : "Finish removing Facebook access"}
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {zernioError && (
+          <p role="alert" className="text-sm text-destructive wrap-anywhere">
+            {zernioError}
+          </p>
+        )}
+
+        {showConnectEmpty && (
+          <section className="flex flex-col gap-5 rounded-xl border border-border bg-card p-6 sm:p-7">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="flex min-w-0 items-start gap-3.5">
+                <span className="grid size-10 shrink-0 place-items-center rounded-lg border border-border bg-muted/40 text-foreground">
+                  <Link2 aria-hidden size={18} />
+                </span>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-semibold">Connect a Meta ad account</h3>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    Sign in with Facebook (read-only) to pick your ad account and sync performance automatically.
+                  </p>
+                </div>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                disabled={anyBusy}
+                onClick={() => void handleStartZernio(false)}
+              >
+                <Link2 aria-hidden size={14} />
+                {zernioBusy ? "Opening Meta…" : "Connect Meta account"}
+              </Button>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border/70 pt-3.5 text-xs text-muted-foreground">
+              <span>Other ways to add data:</span>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={anyBusy}
+                className="h-7 px-2 text-xs text-foreground"
+                onClick={() => {
+                  action.clear();
+                  setZernioError(null);
+                  edit(null);
+                  setFormMode("csv_only");
+                  setAdding(true);
+                }}
+              >
+                Add CSV-only account
+              </Button>
+              <span aria-hidden>·</span>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={anyBusy}
+                className="h-7 px-2 text-xs text-foreground"
+                onClick={() => {
+                  action.clear();
+                  setZernioError(null);
+                  edit(null);
+                  setFormMode("api");
+                  setAdding(true);
+                }}
+              >
+                Paste a manual token instead
+              </Button>
+            </div>
+          </section>
+        )}
 
         {showForm && (
           <Panel
@@ -235,13 +603,15 @@ export function Setup({ workspace, base, role }: { workspace: number; base: stri
                   : "Connect Meta ad account"
             }
             hint={
-              editingMode === "api"
-                ? "Leave replacement token blank to keep the existing encrypted token."
-                : activeMode === "csv_only"
-                  ? "Pilot mode without a Meta access token. Data updates only when you upload an Ads Manager CSV, and ads are linked manually in Assign."
-                  : editingMode === "csv_only"
-                    ? "Adding an access token upgrades this account to Meta API sync while keeping its imported history. Tokens are stored encrypted and never displayed again."
-                    : "Tokens are stored encrypted and never displayed again."
+              editingProvider === "zernio"
+                ? "Update the display name or currency, or paste an access token to switch from Connect Meta to a manual token."
+                : editingMode === "api"
+                  ? "Leave replacement token blank to keep the existing encrypted token."
+                  : activeMode === "csv_only"
+                    ? "Pilot mode without a Meta access token. Data updates only when you upload an Ads Manager CSV, and ads are linked manually in Assign."
+                    : editingMode === "csv_only"
+                      ? "Adding an access token upgrades this account to Meta API sync while keeping its imported history. Tokens are stored encrypted and never displayed again."
+                      : "Tokens are stored encrypted and never displayed again."
             }
           >
             <form
@@ -255,11 +625,15 @@ export function Setup({ workspace, base, role }: { workspace: number; base: stri
                 if (input instanceof HTMLInputElement) input.value = "";
                 const wasCsvOnly = editingMode === "csv_only";
                 void action.run(async () => {
-                  const saved = await api<{ connection?: { id?: number } }>(
-                    "/api/meta/connections",
-                    "POST",
-                    body,
-                  );
+                  const saved = await api<{
+                    connection?: { id?: number };
+                    zernio_access_removed?: boolean | null;
+                  }>("/api/meta/connections", "POST", body);
+                  if (saved?.zernio_access_removed === false) {
+                    setLocalPendingRemoval(true);
+                    setPendingRemovalClearedForData(null);
+                    setPendingRemovalError(null);
+                  }
                   if (activeMode === "csv_only" && typeof saved?.connection?.id === "number") {
                     setSelectedCsvConnectionId(String(saved.connection.id));
                   }
@@ -394,7 +768,7 @@ export function Setup({ workspace, base, role }: { workspace: number; base: stri
                         ? "Save & enable Meta API"
                         : "Save connection"}
                   </Button>
-                  {(editing || connections.length > 0) && (
+                  {(editing || connections.length > 0 || zernioEnabled) && (
                     <Button
                       type="button"
                       size="sm"
@@ -416,146 +790,236 @@ export function Setup({ workspace, base, role }: { workspace: number; base: stri
 
         {action.notice}
         {started && (
-          <p role="status" className="text-sm text-primary">
+          <p role="status" className="min-w-0 text-sm text-primary wrap-anywhere">
             Sync started for {started.name}.
           </p>
         )}
         {accounts.notice}
 
         {connections.length > 0 && (
-          <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
-            {connections.map((a) => {
-              const mode = connectionModeOf(a);
-              const caps = connectionCapabilitiesOf(a);
-              const isCsvOnly = mode === "csv_only";
-              return (
-                <li
-                  key={a.id}
-                  className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5 text-sm"
-                >
-                  <div className="min-w-0 grow basis-full sm:basis-72">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <strong className="font-medium">{a.display_name ?? a.ad_account_id}</strong>
-                      {isCsvOnly ? (
-                        <Badge variant="secondary" className="bg-muted font-medium text-muted-foreground">
-                          CSV-only
-                        </Badge>
-                      ) : (
-                        <Badge
-                          variant="secondary"
-                          className={cn("font-medium", accountStatusTone(a.status))}
-                        >
-                          {accountStatusLabel(a.status)}
-                        </Badge>
-                      )}
-                    </div>
-                    <p className="mt-0.5 text-xs text-muted-foreground">
-                      {a.display_name && a.ad_account_id + " · "}
-                      {a.currency ?? "No currency"} · {isCsvOnly ? "No token" : a.has_token ? "Token saved" : "No token"} ·{" "}
-                      {syncSummary({ ...a, mode })}
-                    </p>
-                    {isCsvOnly ? (
-                      <p className="mt-1 text-xs text-muted-foreground">
-                        No automatic sync. Upload Ads Manager exports in CSV import and link ads manually in
-                        Assign.
-                      </p>
-                    ) : (
-                      <>
-                        {a.last_sync_error && (
-                          <p
-                            className={cn(
-                              "mt-1 text-xs wrap-anywhere",
-                              a.status === "error" ? "text-destructive" : "text-amber-800",
-                            )}
-                          >
-                            {a.last_sync_error}
-                          </p>
-                        )}
-                        {caps.sync &&
-                          [pauseNote(a), hydrationNote(a)].map(
-                            (note) =>
-                              note && (
-                                <p key={note} className="mt-1 text-xs text-muted-foreground wrap-anywhere">
-                                  {note}
-                                </p>
-                              ),
+          <div className="flex flex-col gap-3">
+            <ul className="divide-y divide-border/70 overflow-hidden rounded-xl border border-border bg-card">
+              {connections.map((a) => {
+                const provider = connectionProviderOf(a);
+                const mode = connectionModeOf(a);
+                const caps = connectionCapabilitiesOf(a);
+                const isCsvOnly = mode === "csv_only";
+                const canDisconnect = provider === "zernio" || provider === "meta_token";
+                return (
+                  <li
+                    key={a.id}
+                    className="flex flex-col gap-3 px-4 py-4 text-sm sm:px-5"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="flex min-w-0 flex-1 items-start gap-3">
+                        <span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-lg border border-border/80 bg-muted/35 text-muted-foreground">
+                          {isCsvOnly ? (
+                            <FileSpreadsheet aria-hidden size={16} />
+                          ) : (
+                            <Link2 aria-hidden size={16} />
                           )}
-                      </>
-                    )}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                            <strong className="font-medium text-foreground wrap-anywhere">
+                              {a.display_name ?? a.ad_account_id}
+                            </strong>
+                            <span
+                              className={cn(
+                                "inline-flex items-center gap-1.5 text-xs font-medium",
+                                isCsvOnly ? "text-muted-foreground" : accountStatusTextTone(a.status),
+                              )}
+                            >
+                              <span
+                                aria-hidden
+                                className={cn(
+                                  "size-1.5 rounded-full",
+                                  isCsvOnly ? "bg-muted-foreground/50" : accountStatusDot(a.status),
+                                )}
+                              />
+                              {isCsvOnly ? "CSV-only" : accountStatusLabel(a.status)}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 text-xs text-muted-foreground wrap-anywhere">
+                            {a.display_name && a.ad_account_id + " · "}
+                            {a.currency ?? "No currency"} · {connectionSourceLabel(a)} ·{" "}
+                            {syncSummary({ ...a, mode })}
+                          </p>
+                          {!isCsvOnly && (
+                            <>
+                              {a.last_sync_error && (
+                                <p
+                                  className={cn(
+                                    "mt-1.5 text-xs wrap-anywhere",
+                                    a.status === "error" ? "text-destructive" : "text-amber-800 dark:text-amber-300",
+                                  )}
+                                >
+                                  {a.last_sync_error}
+                                </p>
+                              )}
+                              {caps.sync &&
+                                [pauseNote(a), hydrationNote(a)].map(
+                                  (note) =>
+                                    note && (
+                                      <p key={note} className="mt-1 text-xs text-muted-foreground wrap-anywhere">
+                                        {note}
+                                      </p>
+                                    ),
+                                )}
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                        {caps.test && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={anyBusy}
+                            className="text-muted-foreground hover:text-foreground"
+                            onClick={() =>
+                              void action.run(async () => {
+                                const result = await api<{ sample_rows: number }>(
+                                  "/api/meta/connections/test",
+                                  "POST",
+                                  metaConnectionTestPayload(a.id, workspace),
+                                );
+                                reload();
+                                return (
+                                  a.ad_account_id + " connected. Sample rows returned: " + result.sample_rows
+                                );
+                              }, "Testing connection…")
+                            }
+                          >
+                            Test
+                          </Button>
+                        )}
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={anyBusy}
+                          className="text-muted-foreground hover:text-foreground"
+                          onClick={() => {
+                            action.clear();
+                            setZernioError(null);
+                            setAdding(false);
+                            setFormMode(mode);
+                            edit(a);
+                          }}
+                        >
+                          Edit
+                        </Button>
+                        {canDisconnect && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={anyBusy}
+                            className="text-muted-foreground hover:text-destructive"
+                            onClick={() => {
+                              action.clear();
+                              setZernioError(null);
+                              setDisconnectTarget(a);
+                            }}
+                          >
+                            Disconnect
+                          </Button>
+                        )}
+                        {caps.csv_import && !caps.sync && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={anyBusy}
+                            onClick={() => {
+                              action.clear();
+                              setSelectedCsvConnectionId(String(a.id));
+                              setTab("csv");
+                            }}
+                          >
+                            Import CSV
+                          </Button>
+                        )}
+                        {caps.sync && (
+                          <Button
+                            size="sm"
+                            disabled={anyBusy || a.status === "syncing"}
+                            onClick={() =>
+                              void action.run(async () => {
+                                await api("/api/meta/sync", "POST", metaSyncPayload(a.id, workspace));
+                                trackEvent({ event: "meta_sync_started", role, route: pathname, source: "page" });
+                                setStarted({ id: a.id, name: a.ad_account_id, baseline: latestAccountsDataRef.current });
+                                reload();
+                              }, "Starting sync…")
+                            }
+                          >
+                            Sync now
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+
+            {!showForm && (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-muted-foreground">
+                <span>Need a CSV-only account or manual token?</span>
+                <div className="flex flex-wrap items-center gap-1">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={anyBusy}
+                    className="h-7 px-2 text-xs text-foreground"
+                    onClick={() => {
+                      action.clear();
+                      setZernioError(null);
+                      edit(null);
+                      setFormMode("csv_only");
+                      setAdding(true);
+                    }}
+                  >
+                    <Upload aria-hidden size={13} />
+                    Add CSV-only account
+                  </Button>
+                  {zernioEnabled && (
                     <Button
-                      size="sm"
                       variant="ghost"
-                      disabled={action.busy}
+                      size="sm"
+                      disabled={anyBusy}
+                      className="h-7 px-2 text-xs text-foreground"
                       onClick={() => {
                         action.clear();
-                        setAdding(false);
-                        setFormMode(mode);
-                        edit(a);
+                        setZernioError(null);
+                        edit(null);
+                        setFormMode("api");
+                        setAdding(true);
                       }}
                     >
-                      Edit
+                      <Plus aria-hidden size={13} />
+                      Manual token
                     </Button>
-                    {caps.csv_import && !caps.sync && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={action.busy}
-                        onClick={() => {
-                          action.clear();
-                          setSelectedCsvConnectionId(String(a.id));
-                          setTab("csv");
-                        }}
-                      >
-                        Import CSV
-                      </Button>
-                    )}
-                    {caps.test && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={action.busy}
-                        onClick={() =>
-                          void action.run(async () => {
-                            const result = await api<{ sample_rows: number }>(
-                              "/api/meta/connections/test",
-                              "POST",
-                              metaConnectionTestPayload(a.id, workspace),
-                            );
-                            reload();
-                            return (
-                              a.ad_account_id + " connected. Sample rows returned: " + result.sample_rows
-                            );
-                          }, "Testing connection…")
-                        }
-                      >
-                        Test
-                      </Button>
-                    )}
-                    {caps.sync && (
-                      <Button
-                        size="sm"
-                        disabled={action.busy || a.status === "syncing"}
-                        onClick={() =>
-                          void action.run(async () => {
-                            await api("/api/meta/sync", "POST", metaSyncPayload(a.id, workspace));
-                            trackEvent({ event: "meta_sync_started", role, route: pathname, source: "page" });
-                            setStarted({ id: a.id, name: a.ad_account_id, baseline: accounts.data });
-                            reload();
-                          }, "Starting sync…")
-                        }
-                      >
-                        Sync now
-                      </Button>
-                    )}
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
         )}
       </div>
+
+      <ZernioAccountPickerModal
+        open={pickerOpen}
+        onOpenChange={setPickerOpen}
+        workspaceId={workspace}
+        onConnected={handleZernioConnected}
+      />
+
+      <DisconnectConnectionModal
+        connection={disconnectTarget}
+        workspaceId={workspace}
+        onClose={() => setDisconnectTarget(null)}
+        onDisconnected={handleDisconnected}
+      />
 
       <div
         id="settings-panel-csv"
@@ -616,146 +1080,173 @@ function Import({
   const action = useAction();
   const [summary, setSummary] = useState<Summary>();
   const [fileError, setFileError] = useState<string | null>(null);
+  const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const importableConnections = connections.filter((a) => connectionCapabilitiesOf(a).csv_import);
   const validSelection = importableConnections.some((a) => String(a.id) === selectedConnectionId)
     ? selectedConnectionId
     : "";
   return (
-    <Panel
-      title="Import CSV"
-      hint="Export Ads Manager at the Ads level with daily breakdown and campaign, ad set, and ad IDs. Maximum 9 MB. CSV-only accounts never sync automatically — assign imported ads manually in Assign."
-    >
-      {!importableConnections.length ? (
-        <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border bg-muted/15 py-8 text-center text-sm text-muted-foreground">
-          <p>Add a CSV-only account or connect a Meta API account first in the Meta accounts tab.</p>
-          <Button type="button" size="sm" variant="outline" onClick={onAddCsvOnly}>
-            <Upload aria-hidden size={14} />
-            Add CSV-only account
-          </Button>
-        </div>
-      ) : (
-        <form
-          method="post"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const form = event.currentTarget;
-            const data = new FormData(form);
-            const rawFile = data.get("file");
-            const sizeError = csvFileError(rawFile instanceof File ? rawFile : null);
-            if (sizeError !== null) {
-              setSummary(undefined);
-              setFileError(sizeError);
-              return;
-            }
-            setFileError(null);
-            setSummary(undefined);
-            void action.run(async () => {
-              const imported = await api<Summary>("/api/meta/import-csv", "POST", data);
-              trackEvent({ event: "csv_imported", role, route: pathname, source: "page" });
-              setSummary(imported);
-              form.reset();
-              done();
-            }, "Uploading and importing ad data…");
-          }}
-        >
-          <input type="hidden" name="workspace_id" value={workspace} />
-          <p className="mb-3 text-xs text-amber-800 dark:text-amber-300">
-            Verify the destination account name and ID before importing — an imported CSV cannot be moved to
-            another account from the UI.
-          </p>
-          <fieldset disabled={action.busy} className={grid}>
-            <Control label="Destination account">
-              <NativeSelect
-                name="connection_id"
-                wrapperClassName="w-full"
-                className={selectClass}
-                required
-                value={validSelection}
-                onChange={(e) => onSelectConnectionId(e.target.value)}
-              >
-                <option value="" disabled>
-                  Select account
-                </option>
-                {importableConnections.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.ad_account_id}
-                    {a.display_name ? ` · ${a.display_name}` : ""}
-                    {connectionModeOf(a) === "csv_only" ? " (CSV-only)" : ""}
-                  </option>
-                ))}
-              </NativeSelect>
-            </Control>
-            <Control
-              label="Ads Manager export"
-              type="file"
-              name="file"
-              accept=".csv,text/csv"
-              required
-              onChange={(event) => {
-                setFileError(csvFileError(event.currentTarget.files?.[0]));
-              }}
-            />
-            <Button type="submit" className="self-end">
-              Import CSV
-            </Button>
-          </fieldset>
-        </form>
-      )}
-      {fileError && (
-        <p role="alert" className="text-sm text-destructive">
-          {fileError}
+    <div className="flex min-w-0 flex-col gap-5">
+      <div>
+        <h2 className="text-base font-semibold tracking-tight">CSV import</h2>
+        <p className="mt-0.5 text-sm text-muted-foreground">
+          Upload an Ads Manager daily export (Ads level with campaign, ad set, and ad IDs, max 9 MB).
         </p>
-      )}
-      {action.busy && <progress aria-label="Import in progress" className="w-full" />}
-      {action.notice}
-      {summary && (
-        <div role="status" className="rounded-xl border border-border bg-card p-4 text-sm">
-          <strong>
-            {summary.rows_upserted} rows imported · {summary.skipped_rows} skipped
-          </strong>
-          <p className="mt-1 text-muted-foreground">
-            {summary.date_from} – {summary.date_to} · {summary.campaigns} campaigns · {summary.ad_sets} ad
-            sets · {summary.ads} ads
-          </p>
-          <p className="mt-1 text-xs text-muted-foreground">
-            Link imported ads to editors manually in{" "}
-            <Link href="/assign" className="font-medium text-primary underline-offset-4 hover:underline">
-              Assign
-            </Link>
-            .
-          </p>
-          {!!summary.warnings.length && (
-            <details className="mt-2">
-              <summary className="cursor-pointer font-medium">{summary.warnings.length} warnings</summary>
-              <div className="mt-1 space-y-1 text-xs text-muted-foreground">
-                {summary.warnings.map((w, i) => (
-                  <p key={i}>{w}</p>
-                ))}
+      </div>
+
+      <section className="flex min-w-0 flex-col gap-4 rounded-xl border border-border bg-card p-5 sm:p-6">
+        {!importableConnections.length ? (
+          <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border bg-muted/15 px-4 py-8 text-center text-sm text-muted-foreground">
+            <p>Add a CSV-only account or connect a Meta account first.</p>
+            <Button type="button" size="sm" variant="outline" onClick={onAddCsvOnly}>
+              <Upload aria-hidden size={14} />
+              Add CSV-only account
+            </Button>
+          </div>
+        ) : (
+          <form
+            method="post"
+            className="flex flex-col gap-5"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const form = event.currentTarget;
+              const data = new FormData(form);
+              const rawFile = data.get("file");
+              const sizeError = csvFileError(rawFile instanceof File ? rawFile : null);
+              if (sizeError !== null) {
+                setSummary(undefined);
+                setFileError(sizeError);
+                return;
+              }
+              setFileError(null);
+              setSummary(undefined);
+              void action.run(async () => {
+                const imported = await api<Summary>("/api/meta/import-csv", "POST", data);
+                trackEvent({ event: "csv_imported", role, route: pathname, source: "page" });
+                setSummary(imported);
+                setSelectedFile(null);
+                form.reset();
+                done();
+              }, "Uploading and importing ad data…");
+            }}
+          >
+            <input type="hidden" name="workspace_id" value={workspace} />
+            <fieldset disabled={action.busy} className="flex flex-col gap-5">
+              <div className="flex flex-col gap-1.5">
+                <Control label="Destination account">
+                  <NativeSelect
+                    name="connection_id"
+                    wrapperClassName="w-full"
+                    className={selectClass}
+                    required
+                    value={validSelection}
+                    onChange={(e) => onSelectConnectionId(e.target.value)}
+                  >
+                    <option value="" disabled>
+                      Select account
+                    </option>
+                    {importableConnections.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.ad_account_id}
+                        {a.display_name ? ` · ${a.display_name}` : ""}
+                        {connectionModeOf(a) === "csv_only" ? " (CSV-only)" : ""}
+                      </option>
+                    ))}
+                  </NativeSelect>
+                </Control>
+                <p className="text-xs text-muted-foreground">
+                  Double-check the account before importing — imported rows stay in this account.
+                </p>
               </div>
-            </details>
-          )}
-        </div>
-      )}
-    </Panel>
+
+              <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-muted/20 px-4 py-6 text-center transition-colors hover:bg-muted/35 focus-within:ring-2 focus-within:ring-ring">
+                <span className="grid size-9 place-items-center rounded-lg border border-border bg-card text-muted-foreground">
+                  <Upload aria-hidden size={16} />
+                </span>
+                <span className="text-sm font-medium text-foreground wrap-anywhere">
+                  {selectedFile ?? "Choose Ads Manager CSV file"}
+                </span>
+                <span className="text-xs text-muted-foreground">
+                  Daily Ads-level export · .csv · max 9 MB
+                </span>
+                <input
+                  type="file"
+                  name="file"
+                  accept=".csv,text/csv"
+                  required
+                  aria-label="Ads Manager export"
+                  className="sr-only"
+                  onChange={(event) => {
+                    const file = event.currentTarget.files?.[0];
+                    setSelectedFile(file ? file.name : null);
+                    setFileError(csvFileError(file));
+                  }}
+                />
+              </label>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 pt-4">
+                <p className="text-xs text-muted-foreground">
+                  After importing, link new ads to editors in{" "}
+                  <Link href="/assign" className="font-medium text-primary underline-offset-4 hover:underline">
+                    Assign
+                  </Link>
+                  .
+                </p>
+                <Button type="submit" size="sm">
+                  Import CSV
+                </Button>
+              </div>
+            </fieldset>
+          </form>
+        )}
+        {fileError && (
+          <p role="alert" className="text-sm text-destructive wrap-anywhere">
+            {fileError}
+          </p>
+        )}
+        {action.busy && <progress aria-label="Import in progress" className="w-full" />}
+        {action.notice}
+        {summary && (
+          <div role="status" className="rounded-xl border border-border bg-muted/20 p-4 text-sm">
+            <strong>
+              {summary.rows_upserted} rows imported · {summary.skipped_rows} skipped
+            </strong>
+            <p className="mt-1 text-muted-foreground">
+              {summary.date_from} – {summary.date_to} · {summary.campaigns} campaigns · {summary.ad_sets} ad
+              sets · {summary.ads} ads
+            </p>
+            {!!summary.warnings.length && (
+              <details className="mt-2">
+                <summary className="cursor-pointer font-medium">{summary.warnings.length} warnings</summary>
+                <div className="mt-1 space-y-1 text-xs text-muted-foreground">
+                  {summary.warnings.map((w, i) => (
+                    <p key={i}>{w}</p>
+                  ))}
+                </div>
+              </details>
+            )}
+          </div>
+        )}
+      </section>
+    </div>
   );
 }
 
-const groupDescriptions: Record<string, string> = {
-  "Creative weights": "Must total 1. Enter 0.25 for 25%.",
-  "Operations weights": "Must total 1. Enter 0.25 for 25%.",
+const advancedGroupDescriptions: Record<string, string> = {
+  "Creative weights": "Must total 1 (e.g. 0.25 = 25%).",
+  "Operations weights": "Must total 1 (e.g. 0.25 = 25%).",
   "Overall weights": "Must total 1 (Creative + Operations + Output Volume).",
-  "Output volume": "Leave blank to turn off the volume score unless an editor has their own target.",
+  "Output volume": "Leave blank to turn off volume scoring unless an editor has their own target.",
 };
 
-const groups = {
-  "Performance targets": {
-    breakeven_roas: "Break-even ROAS",
-    target_roas: "Target ROAS",
-    target_hook_rate_pct: "Hook rate (%)",
-    target_hold_rate_pct: "Hold rate (%)",
-    target_outbound_ctr_pct: "Outbound CTR (%)",
-    target_win_rate_pct: "Win rate (%)",
-  },
+const coreCreativeTargets = {
+  target_hook_rate_pct: "Hook rate (%)",
+  target_hold_rate_pct: "Hold rate (%)",
+  target_outbound_ctr_pct: "Outbound CTR (%)",
+  target_win_rate_pct: "Win rate (%)",
+} satisfies Partial<Record<keyof EditableSettings, string>>;
+
+const advancedGroups = {
   "Operations targets": {
     target_avg_revisions: "Average revisions",
     target_response_hours: "Response (hours)",
@@ -788,85 +1279,233 @@ const groups = {
   "Output volume": { target_weekly_approved_videos: "Approved videos per week (optional)" },
 } satisfies Record<string, Partial<Record<keyof EditableSettings, string>>>;
 
-function WinControls({ settings }: { settings: EditableSettings }) {
+const sampleMinimumLabels: Record<
+  "min_impressions_hook" | "min_3s_views_hold" | "min_qualified_videos_for_tier",
+  string
+> = {
+  min_impressions_hook: "Minimum hook impressions",
+  min_3s_views_hold: "Minimum 3s views for hold",
+  min_qualified_videos_for_tier: "Minimum qualified videos for tier",
+};
+
+function ScoringForm({
+  settings,
+  busy,
+  notice,
+  onSubmit,
+}: {
+  settings: EditableSettings;
+  busy: boolean;
+  notice: React.ReactNode;
+  onSubmit: (formData: FormData) => void;
+}) {
   const [rule, setRule] = useState(settings.win_rule);
   return (
-    <fieldset className="min-w-0">
-      <legend className="text-sm font-semibold">Wins and qualification</legend>
-      <p className="mt-1 text-xs text-muted-foreground">
-        Controls how creative units qualify and count as winners across Overview and Leaderboard.
-      </p>
-      <div className={cn(grid, "mt-4")}>
-      <Control label="Count wins by">
-        <NativeSelect wrapperClassName="w-full" className={selectClass} name="win_unit_mode" defaultValue={settings.win_unit_mode}>
-          <option value="unique_video_id">Unique video</option>
-          <option value="ad_id">Individual ad</option>
-        </NativeSelect>
-      </Control>
-      <Control label="Win rule">
-        <NativeSelect
-          wrapperClassName="w-full"
-          className={selectClass}
-          name="win_rule"
-          value={rule}
-          onChange={(e) => setRule(e.target.value as EditableSettings["win_rule"])}
-        >
-          <option value="roas">Meet target ROAS</option>
-          <option value="cpa">At or below target CPA</option>
-          <option value="min_purchases">Reach minimum purchases</option>
-        </NativeSelect>
-      </Control>
-      <Control
-        label="Minimum spend to qualify"
-        name="min_spend_qualified"
-        type="number"
-        required
-        min={0}
-        step="0.0001"
-        defaultValue={settings.min_spend_qualified}
-      />
-      <Control
-        label={rule === "cpa" ? "Target CPA" : "Target CPA (optional)"}
-        name="target_cpa"
-        type="number"
-        required={rule === "cpa"}
-        min="0.0001"
-        step="0.0001"
-        defaultValue={settings.target_cpa ?? ""}
-      />
-      <Control
-        label={rule === "min_purchases" ? "Purchases to win" : "Purchases to win (optional)"}
-        name="min_purchases_for_win"
-        type="number"
-        required={rule === "min_purchases"}
-        min={1}
-        max={2147483647}
-        step={1}
-        defaultValue={settings.min_purchases_for_win ?? ""}
-      />
-      {(["min_impressions_hook", "min_3s_views_hold", "min_qualified_videos_for_tier"] as const).map(
-        (key) => (
-          <Control
-            key={key}
-            name={key}
-            label={
-              {
-                min_impressions_hook: "Minimum hook impressions",
-                min_3s_views_hold: "Minimum 3s views for hold",
-                min_qualified_videos_for_tier: "Minimum qualified videos for tier",
-              }[key]
-            }
-            type="number"
-            min={0}
-            max={2147483647}
-            step={1}
-            required
-            defaultValue={settings[key]}
-          />
-        ),
-      )}
+    <form
+      method="post"
+      className="flex flex-col gap-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSubmit(new FormData(event.currentTarget));
+      }}
+    >
+      <div className="divide-y divide-border/70 rounded-xl border border-border bg-card">
+        <fieldset disabled={busy} className="min-w-0 p-5 sm:p-6">
+          <legend className="text-sm font-semibold">Win rule</legend>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Decide what counts as a winning ad across Overview and Leaderboard.
+          </p>
+          <div className="mt-4 grid gap-4 sm:grid-cols-2">
+            <Control label="Win rule">
+              <NativeSelect
+                wrapperClassName="w-full"
+                className={selectClass}
+                name="win_rule"
+                value={rule}
+                onChange={(e) => setRule(e.target.value as EditableSettings["win_rule"])}
+              >
+                <option value="roas">Meet target ROAS</option>
+                <option value="cpa">At or below target CPA</option>
+                <option value="min_purchases">Reach minimum purchases</option>
+              </NativeSelect>
+            </Control>
+            <Control label="Count wins by">
+              <NativeSelect
+                wrapperClassName="w-full"
+                className={selectClass}
+                name="win_unit_mode"
+                defaultValue={settings.win_unit_mode}
+              >
+                <option value="unique_video_id">Unique video</option>
+                <option value="ad_id">Individual ad</option>
+              </NativeSelect>
+            </Control>
+            <Control
+              label="Minimum spend to qualify"
+              name="min_spend_qualified"
+              type="number"
+              required
+              min={0}
+              step="0.0001"
+              defaultValue={settings.min_spend_qualified}
+            />
+            <Control
+              label="Break-even ROAS"
+              name="breakeven_roas"
+              type="number"
+              required
+              min={0}
+              step="any"
+              defaultValue={settings.breakeven_roas}
+            />
+            <Control
+              label="Target ROAS"
+              name="target_roas"
+              type="number"
+              required
+              min={0}
+              step="any"
+              defaultValue={settings.target_roas}
+            />
+            {rule === "cpa" && (
+              <Control
+                label="Target CPA"
+                name="target_cpa"
+                type="number"
+                required
+                min="0.0001"
+                step="0.0001"
+                defaultValue={settings.target_cpa ?? ""}
+              />
+            )}
+            {rule === "min_purchases" && (
+              <Control
+                label="Purchases to win"
+                name="min_purchases_for_win"
+                type="number"
+                required
+                min={1}
+                max={2147483647}
+                step={1}
+                defaultValue={settings.min_purchases_for_win ?? ""}
+              />
+            )}
+          </div>
+        </fieldset>
+
+        <fieldset disabled={busy} className="min-w-0 p-5 sm:p-6">
+          <legend className="text-sm font-semibold">Creative targets</legend>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Benchmarks used to score Hook, Hold, CTR, and Win rate out of 100.
+          </p>
+          <div className="mt-4 grid gap-4 sm:grid-cols-2">
+            {Object.entries(coreCreativeTargets).map(([key, label]) => (
+              <Control
+                key={key}
+                type="number"
+                label={label}
+                name={key}
+                step="any"
+                min={0}
+                required
+                defaultValue={settings[key as keyof EditableSettings] ?? ""}
+              />
+            ))}
+          </div>
+        </fieldset>
       </div>
-    </fieldset>
+
+      <details className="group rounded-xl border border-border bg-card">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-4 outline-none transition-colors hover:bg-muted/25 focus-visible:rounded-xl focus-visible:ring-2 focus-visible:ring-ring sm:px-6 [&::-webkit-details-marker]:hidden">
+          <div className="min-w-0">
+            <span className="block text-sm font-semibold">Advanced scoring &amp; weights</span>
+            <span className="mt-0.5 block text-xs text-muted-foreground">
+              Weights, operations targets, tiers, and minimum sample thresholds
+            </span>
+          </div>
+          <ChevronDown
+            aria-hidden
+            size={16}
+            className="shrink-0 text-muted-foreground transition-transform duration-150 group-open:rotate-180"
+          />
+        </summary>
+        <div className="divide-y divide-border/70 border-t border-border/70">
+          <fieldset disabled={busy} className="min-w-0 p-5 sm:p-6">
+            <legend className="text-sm font-semibold">Qualification minimums &amp; optional targets</legend>
+            <div className={cn(grid, "mt-4")}>
+              {rule !== "cpa" && (
+                <Control
+                  label="Target CPA (optional)"
+                  name="target_cpa"
+                  type="number"
+                  min="0.0001"
+                  step="0.0001"
+                  defaultValue={settings.target_cpa ?? ""}
+                />
+              )}
+              {rule !== "min_purchases" && (
+                <Control
+                  label="Purchases to win (optional)"
+                  name="min_purchases_for_win"
+                  type="number"
+                  min={1}
+                  max={2147483647}
+                  step={1}
+                  defaultValue={settings.min_purchases_for_win ?? ""}
+                />
+              )}
+              {(["min_impressions_hook", "min_3s_views_hold", "min_qualified_videos_for_tier"] as const).map(
+                (key) => (
+                  <Control
+                    key={key}
+                    name={key}
+                    label={sampleMinimumLabels[key]}
+                    type="number"
+                    min={0}
+                    max={2147483647}
+                    step={1}
+                    required
+                    defaultValue={settings[key]}
+                  />
+                ),
+              )}
+            </div>
+          </fieldset>
+          {Object.entries(advancedGroups).map(([title, fields]) => (
+            <fieldset key={title} disabled={busy} className="min-w-0 p-5 sm:p-6">
+              <legend className="text-sm font-semibold">{title}</legend>
+              {advancedGroupDescriptions[title] && (
+                <p className="mt-0.5 text-xs text-muted-foreground">{advancedGroupDescriptions[title]}</p>
+              )}
+              <div className={cn(grid, "mt-4")}>
+                {Object.entries(fields).map(([key, label]) => (
+                  <Control
+                    key={key}
+                    type="number"
+                    label={label}
+                    name={key}
+                    step={key === "target_weekly_approved_videos" ? "0.01" : "any"}
+                    min={key === "target_weekly_approved_videos" ? "0.01" : 0}
+                    max={title.endsWith("weights") ? 1 : key.endsWith("_score") ? 100 : undefined}
+                    required={key !== "target_weekly_approved_videos"}
+                    defaultValue={settings[key as keyof EditableSettings] ?? ""}
+                  />
+                ))}
+              </div>
+            </fieldset>
+          ))}
+        </div>
+      </details>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-5 py-3.5">
+        <div className="min-w-0 text-xs text-muted-foreground">
+          {notice ?? "Changes apply to future views immediately."}
+        </div>
+        <Button type="submit" size="sm" disabled={busy}>
+          Save scoring settings
+        </Button>
+      </div>
+    </form>
   );
 }
 
@@ -876,22 +1515,22 @@ function Settings({ base }: { base: string }) {
   const action = useAction();
   const settings = data?.settings;
   return (
-    <div className="flex min-w-0 flex-col gap-4">
+    <div className="flex min-w-0 flex-col gap-5">
       <div>
-        <h2 className="text-base font-semibold">Workspace scoring</h2>
-        <p className="text-sm text-muted-foreground">
-          Scores range from 0 to 100. Each weight group must total 1. Enter 0.25 for 25%.
+        <h2 className="text-base font-semibold tracking-tight">Workspace scoring</h2>
+        <p className="mt-0.5 text-sm text-muted-foreground">
+          Set your win rule and creative targets. Fine-tune weights under Advanced when needed.
         </p>
       </div>
       {notice}
       {settings && (
-        <form
-          method="post"
+        <ScoringForm
           key={JSON.stringify(settings)}
-          className="flex flex-col gap-4"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const patch = settingsPatch(new FormData(event.currentTarget), settings);
+          settings={settings}
+          busy={action.busy}
+          notice={action.notice}
+          onSubmit={(formData) => {
+            const patch = settingsPatch(formData, settings);
             void action.run(async () => {
               if (!Object.keys(patch).length) return "No changes to save.";
               await api(url, "PATCH", patch);
@@ -899,44 +1538,7 @@ function Settings({ base }: { base: string }) {
               return "Scoring settings saved.";
             });
           }}
-        >
-          <section className="rounded-xl border border-border bg-card p-4 sm:p-6">
-            <fieldset disabled={action.busy}>
-              <WinControls settings={settings} />
-            </fieldset>
-          </section>
-          {Object.entries(groups).map(([title, fields]) => (
-            <section key={title} className="rounded-xl border border-border bg-card p-4 sm:p-6">
-              <fieldset disabled={action.busy} className="min-w-0">
-                <legend className="text-sm font-semibold">{title}</legend>
-                {groupDescriptions[title] && (
-                  <p className="mt-1 text-xs text-muted-foreground">{groupDescriptions[title]}</p>
-                )}
-                <div className={cn(grid, "mt-4")}>
-                  {Object.entries(fields).map(([key, label]) => (
-                    <Control
-                      key={key}
-                      type="number"
-                      label={label}
-                      name={key}
-                      step={key === "target_weekly_approved_videos" ? "0.01" : "any"}
-                      min={key === "target_weekly_approved_videos" ? "0.01" : 0}
-                      max={title.endsWith("weights") ? 1 : key.endsWith("_score") ? 100 : undefined}
-                      required={key !== "target_weekly_approved_videos"}
-                      defaultValue={settings[key as keyof EditableSettings] ?? ""}
-                    />
-                  ))}
-                </div>
-              </fieldset>
-            </section>
-          ))}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3">
-            <div className="min-w-0 text-sm">{action.notice ?? "Changes apply to future views immediately."}</div>
-            <Button type="submit" disabled={action.busy}>
-              Save scoring settings
-            </Button>
-          </div>
-        </form>
+        />
       )}
     </div>
   );

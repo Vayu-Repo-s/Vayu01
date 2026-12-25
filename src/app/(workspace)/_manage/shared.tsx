@@ -10,6 +10,7 @@ export class ApiError extends Error {
   constructor(
     message: string,
     readonly status?: number,
+    readonly reason?: string,
   ) {
     super(message);
   }
@@ -47,6 +48,7 @@ export async function api<T = unknown>(
         retryAfter: response.headers.get("Retry-After"),
       }),
       response.status,
+      typeof body?.error?.reason === "string" ? body.error.reason : undefined,
     );
   return body;
 }
@@ -75,7 +77,7 @@ export function useResource<T>(url: string, load: (url: string, signal: AbortSig
     error: current?.error,
     reload,
     notice: current?.error ? (
-      <p role="alert">
+      <p role="alert" className="min-w-0 wrap-anywhere">
         {current.error}{" "}
         <Button variant="outline" onClick={reload}>
           Retry
@@ -95,19 +97,19 @@ export function useAction() {
     if (lock.current) return;
     lock.current = true;
     setBusy(true);
-    setNotice(<p role="status">{progress}</p>);
+    setNotice(<p role="status" className="min-w-0 text-sm wrap-anywhere">{progress}</p>);
     try {
       const result = await work();
       setNotice(
         result ? (
-          <p role="status" className="text-sm text-primary">
+          <p role="status" className="min-w-0 text-sm text-primary wrap-anywhere">
             {result}
           </p>
         ) : null,
       );
     } catch (e) {
       setNotice(
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="min-w-0 text-sm text-destructive wrap-anywhere">
           {message(e)}
         </p>,
       );

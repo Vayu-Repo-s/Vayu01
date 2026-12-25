@@ -50,7 +50,7 @@ export const ACTIVE_LIST_MAX_PCT = 70;
 /** Stop after this many ads in a row fail for a non-throttle reason. */
 export const MAX_CONSECUTIVE_FAILURES = 5;
 /** Ids per `in (...)` filter. */
-const ID_QUERY_CHUNK = 200;
+export const ID_QUERY_CHUNK = 200;
 /** Ads per spend read (each ad has one row per day, so keep the filter small). */
 const SPEND_QUERY_CHUNK = 100;
 /** Rows per page of a read that can exceed PostgREST's max-rows. */
@@ -210,13 +210,7 @@ export async function hydrateAds({
         length = await fetchVideoLength({ graph, videoId });
       }
       if (length === null) continue;
-      const { error } = await db
-        .from("ads")
-        .update({ video_length_sec: length })
-        .eq("workspace_id", workspaceId)
-        .eq("video_id", videoId)
-        .is("video_length_sec", null);
-      if (error) failStep("ads video length update", error);
+      await saveVideoLength({ db, workspaceId, videoId, length });
       counts.videoLengths += 1;
     }
 
@@ -243,7 +237,28 @@ export async function hydrateAds({
   }
 }
 
-function logEnd({
+/** Set a video's length on every ad of the workspace that uses it and has none. */
+export async function saveVideoLength({
+  db,
+  workspaceId,
+  videoId,
+  length,
+}: {
+  db: Db;
+  workspaceId: number;
+  videoId: string;
+  length: number;
+}): Promise<void> {
+  const { error } = await db
+    .from("ads")
+    .update({ video_length_sec: length })
+    .eq("workspace_id", workspaceId)
+    .eq("video_id", videoId)
+    .is("video_length_sec", null);
+  if (error) failStep("ads video length update", error);
+}
+
+export function logEnd({
   kind,
   counts,
   workspaceId,
@@ -302,7 +317,7 @@ export function orderByPriority<T extends { id: number; meta_ad_id: string; ad_s
 }
 
 /** Every active editor link in the workspace (ad, ad set or campaign scope). */
-async function loadLinkedTargets({ db, workspaceId }: { db: Db; workspaceId: number }): Promise<LinkedTargets> {
+export async function loadLinkedTargets({ db, workspaceId }: { db: Db; workspaceId: number }): Promise<LinkedTargets> {
   const adIds = new Set<number>();
   const adSetIds = new Set<number>();
   const campaignIds = new Set<number>();
@@ -326,7 +341,7 @@ async function loadLinkedTargets({ db, workspaceId }: { db: Db; workspaceId: num
 }
 
 /** Total stored spend per ad (all dates), summed from the daily grain. */
-async function loadSpend({
+export async function loadSpend({
   db,
   workspaceId,
   adIds,
@@ -405,7 +420,7 @@ async function loadVideosWithoutLength({
 }
 
 /** Lengths already stored for these videos on any ad of the workspace. */
-async function loadKnownVideoLengths({
+export async function loadKnownVideoLengths({
   db,
   workspaceId,
   videoIds,

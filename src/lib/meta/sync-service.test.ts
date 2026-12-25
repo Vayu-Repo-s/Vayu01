@@ -25,7 +25,7 @@ const CONNECTION = {
   ad_account_id: "act_123",
   currency: "INR",
   timezone_name: "Asia/Kolkata",
-  access_token_secret_id: "secret-uuid",
+  provider: "meta_token",
 };
 
 /** Meta: account info, then one empty Insights page. */

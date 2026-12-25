@@ -1007,6 +1007,7 @@ export type Database = {
           last_sync_error: string | null
           last_synced_at: string | null
           next_sync_allowed_at: string | null
+          provider: Database["public"]["Enums"]["meta_connection_provider"]
           status: Database["public"]["Enums"]["sync_status"]
           timezone_name: string | null
           token_expires_at: string | null
@@ -1026,6 +1027,7 @@ export type Database = {
           last_sync_error?: string | null
           last_synced_at?: string | null
           next_sync_allowed_at?: string | null
+          provider?: Database["public"]["Enums"]["meta_connection_provider"]
           status?: Database["public"]["Enums"]["sync_status"]
           timezone_name?: string | null
           token_expires_at?: string | null
@@ -1044,6 +1046,7 @@ export type Database = {
           last_sync_error?: string | null
           last_synced_at?: string | null
           next_sync_allowed_at?: string | null
+          provider?: Database["public"]["Enums"]["meta_connection_provider"]
           status?: Database["public"]["Enums"]["sync_status"]
           timezone_name?: string | null
           token_expires_at?: string | null
@@ -1571,6 +1574,45 @@ export type Database = {
           },
         ]
       }
+      workspace_zernio: {
+        Row: {
+          created_at: string
+          external_id: string
+          removing_account_id: string | null
+          updated_at: string
+          workspace_id: number
+          zernio_account_id: string | null
+          zernio_profile_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          external_id?: string
+          removing_account_id?: string | null
+          updated_at?: string
+          workspace_id: number
+          zernio_account_id?: string | null
+          zernio_profile_id?: string | null
+        }
+        Update: {
+          created_at?: string
+          external_id?: string
+          removing_account_id?: string | null
+          updated_at?: string
+          workspace_id?: number
+          zernio_account_id?: string | null
+          zernio_profile_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "workspace_zernio_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: true
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       workspaces: {
         Row: {
           created_at: string
@@ -1640,6 +1682,20 @@ export type Database = {
         Returns: string
       }
       claim_avatar_upload: { Args: never; Returns: number }
+      connect_zernio_ad_account: {
+        Args: {
+          p_ad_account_id: string
+          p_currency?: string
+          p_display_name?: string
+          p_timezone_name?: string
+          p_workspace_id: number
+          p_zernio_account_id: string
+        }
+        Returns: {
+          connection_id: number
+          created: boolean
+        }[]
+      }
       create_billing_checkout_nonce: {
         Args: { p_user_id: string; p_workspace_id: number }
         Returns: string
@@ -1685,6 +1741,13 @@ export type Database = {
           disabled_at: string
           enabled: boolean
           rotated_at: string
+        }[]
+      }
+      disconnect_meta_connection: {
+        Args: { p_connection_id: number; p_workspace_id: number }
+        Returns: {
+          removing_account_id: string | null
+          was_provider: Database["public"]["Enums"]["meta_connection_provider"]
         }[]
       }
       get_creative_library_editors: {
@@ -1903,6 +1966,7 @@ export type Database = {
       editor_level: "editor" | "intern"
       editor_role: "full" | "hook" | "body" | "cta"
       link_scope: "campaign" | "ad_set" | "ad"
+      meta_connection_provider: "meta_token" | "zernio" | "csv_only"
       sync_run_kind: "tree" | "insights_hot" | "insights_backfill"
       sync_run_status: "running" | "succeeded" | "failed" | "throttled"
       sync_status: "never_synced" | "syncing" | "ok" | "delayed" | "error"
@@ -2048,6 +2112,7 @@ export const Constants = {
       editor_level: ["editor", "intern"],
       editor_role: ["full", "hook", "body", "cta"],
       link_scope: ["campaign", "ad_set", "ad"],
+      meta_connection_provider: ["meta_token", "zernio", "csv_only"],
       sync_run_kind: ["tree", "insights_hot", "insights_backfill"],
       sync_run_status: ["running", "succeeded", "failed", "throttled"],
       sync_status: ["never_synced", "syncing", "ok", "delayed", "error"],

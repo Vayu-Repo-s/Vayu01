@@ -108,6 +108,7 @@ SUPABASE_SECRET_KEY=
 | `META_APP_SECRET` | No | Your Meta app's secret. Adds a proof to each Meta request (recommended if you sync from Meta). |
 | `GOOGLE_SIGN_IN_ENABLED` | No | `true` shows "Continue with Google". First turn on Google in Supabase and enter its client ID and secret there. Read on each request, so changing it needs a new container but no new image. |
 | `TYPESAFE_API_KEY` | No | Turns on AI matching of ad sets to editors. Ad set names and editor names are sent to TypeSafe AI. |
+| `ZERNIO_API_KEY` | No | Shows "Connect Meta", a Facebook login instead of a pasted token. It goes through [Zernio](https://zernio.com), a paid service with a small free tier, which then reads your ad data. Without it, use a token or CSV files. |
 | `BILLING_ENABLED`, `DODO_PAYMENTS_*` | No | Leave these out. They turn on paid plans for the hosted Vayu service. Without `BILLING_ENABLED=true` there is no trial, no paywall and no limit. |
 | `POSTHOG_PROJECT_TOKEN`, `POSTHOG_HOST` | No | Server error reports. Usually the same values as the two build settings. |
 

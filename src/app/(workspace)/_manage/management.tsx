@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
+import { cn } from "@/lib/utils";
 import { BillingSettings } from "../_billing/view";
 import { currentWorkspace } from "../membership";
 import { Catalog, Team } from "./catalog";
@@ -19,7 +20,13 @@ export async function ManagerGate({ section }: Props) {
   if (role !== "owner" && role !== "admin") redirect("/my-performance");
   const base = "/api/workspaces/" + id;
   return (
-    <div key={id + "-" + role} className="mx-auto flex max-w-6xl flex-col gap-6">
+    <div
+      key={id + "-" + role}
+      className={cn(
+        "mx-auto flex flex-col gap-6",
+        section === "settings" ? "max-w-3xl" : "max-w-6xl",
+      )}
+    >
       <h1 className="text-2xl font-semibold tracking-tight">
         {
           {

@@ -90,6 +90,8 @@ const EXEMPT: ReadonlyMap<string, string> = new Map([
   ["POST api/workspaces", "creates a workspace"],
   ["POST api/join", "the workspace is unknown until the code matches"],
   ["POST api/invites/accept", "the workspace is unknown until the token matches"],
+  ["POST api/meta/connections/[connectionId]/disconnect", "takes access away"],
+  ["POST api/meta/zernio/remove-access", "takes access away"],
   ["DELETE api/workspaces/[workspaceId]/invites/[inviteId]", "takes access away"],
   ["DELETE api/workspaces/[workspaceId]/join-code", "takes access away"],
   ["DELETE api/workspaces/[workspaceId]/members/[userId]", "takes access away"],
@@ -100,6 +102,8 @@ function requestBody(file: string): BodyInit {
   if (file === "api/meta/connections/route.ts") {
     return JSON.stringify({ workspace_id: 1, mode: "csv_only", ad_account_id: "act_123" });
   }
+  if (file === "api/meta/zernio/start/route.ts") return JSON.stringify({ workspace_id: 1 });
+  if (file === "api/meta/zernio/connect/route.ts") return JSON.stringify({ workspace_id: 1, ad_account_id: "act_1" });
   if (file === "api/meta/import-csv/route.ts") {
     const form = new FormData();
     form.set("connection_id", "1");
@@ -135,7 +139,7 @@ describe("every handler that changes something", async () => {
     const respond = (call: FakeCall) => {
       if (call.table === "get_workspace_billing") return ok([managerRow("paused")]);
       if (call.table === "workspace_members") return ok({ role: "owner" });
-      if (call.table === "meta_connections") return ok({ id: 1, workspace_id: 1, access_token_secret_id: "s" });
+      if (call.table === "meta_connections") return ok({ id: 1, workspace_id: 1, provider: "meta_token" });
       return ok(null);
     };
     const user = createFakeSupabase({ respond });

@@ -45,6 +45,9 @@ export const MONITORING_ERROR_CODES = [
   "billing_provider_failed",
   "billing_webhook_failed",
   "billing_subscription_unmatched",
+  "zernio_account_problem",
+  "zernio_connect_failed",
+  "zernio_disconnect_failed",
 ] as const;
 export type MonitoringErrorCode = (typeof MONITORING_ERROR_CODES)[number];
 
@@ -88,6 +91,7 @@ const MAX_FRAMES = 50;
 /** Every static path segment of the app; a test checks it against `src/app`. */
 export const STATIC_ROUTE_SEGMENTS: ReadonlySet<string> = new Set([
   "accept",
+  "accounts",
   "ad-tree",
   "ads",
   "api",
@@ -102,9 +106,11 @@ export const STATIC_ROUTE_SEGMENTS: ReadonlySet<string> = new Set([
   "classify-ad-sets",
   "columns",
   "confirm",
+  "connect",
   "connect-ad",
   "connections",
   "creative-library",
+  "disconnect",
   "dodo",
   "editors",
   "feedback",
@@ -128,12 +134,14 @@ export const STATIC_ROUTE_SEGMENTS: ReadonlySet<string> = new Set([
   "performance",
   "portal",
   "products",
+  "remove-access",
   "reset-password",
   "scoreboard",
   "select-workspace",
   "selection",
   "settings",
   "signout",
+  "start",
   "submissions",
   "submit",
   "sync",
@@ -146,6 +154,7 @@ export const STATIC_ROUTE_SEGMENTS: ReadonlySet<string> = new Set([
   "walkthrough",
   "webhooks",
   "workspaces",
+  "zernio",
 ]);
 
 /**

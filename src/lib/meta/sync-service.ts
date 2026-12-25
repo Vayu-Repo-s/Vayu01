@@ -14,20 +14,21 @@ import {
   type Db,
 } from "./bookkeeping";
 import { insightsRange, splitRange, type DateRange, type InsightsSyncMode } from "./dates";
-import { getMetaEnv } from "./env";
 import { SyncUserError } from "./errors";
 import { describeSyncFailure } from "./failure";
-import { createGraphClient, MetaApiError, type GraphClient } from "./graph";
-import { INSIGHTS_FIELDS, parseInsightsRow } from "./insights";
+import { MetaApiError } from "./graph";
+import { parseInsightsRow } from "./insights";
 import { planImport } from "./plan";
 import { logSync, warnSync } from "./log";
-import { hydrateAds, hydrationPausedUntil, type HydrationCounts, type HydrationResult } from "./hydrate";
+import { hydrationPausedUntil, type HydrationCounts, type HydrationResult } from "./hydrate";
 import { computeBackoffUntil, createUsageGuard, scopedRegainMinutes, UtilizationStop, type MetaUsage } from "./rate-limit";
+import { NO_TOKEN_MESSAGE, openMetaSource, sourceErrorMessage, type MetaSource } from "./source";
 import { writeImportPlan } from "./store";
 import { PURCHASE_ACTION_TYPES, type DailyAdRow, type PurchaseActionType } from "./types";
 
 /**
- * One Meta sync for one connection, Insights first:
+ * One Meta sync for one connection, Insights first. Where the rows come from
+ * (a pasted token or a "Connect Meta" login) is decided in source.ts:
  *
  *  1. Daily ad-level Insights for the hot (today) or backfill (attribution
  *     window) range, on the `ads_insights` budget. Campaigns, ad sets, ads
@@ -40,7 +41,7 @@ import { PURCHASE_ACTION_TYPES, type DailyAdRow, type PurchaseActionType } from 
  *
  * Runs with the admin client (it is started by an authorised route or a
  * trusted job). It always leaves meta_connections.status out of `syncing`.
- * The token is read from Vault here and never leaves this function.
+ * Credentials never leave the source.
  */
 
 export type SyncRequest = {
@@ -77,20 +78,18 @@ function isPurchaseActionType(value: string): value is PurchaseActionType {
 
 async function syncInsights({
   db,
-  graph,
+  source,
   workspaceId,
   connectionId,
-  adAccountId,
   range,
   purchaseActionType,
   guard,
   onSaved,
 }: {
   db: Db;
-  graph: GraphClient;
+  source: MetaSource;
   workspaceId: number;
   connectionId: number;
-  adAccountId: string;
   range: DateRange;
   purchaseActionType: PurchaseActionType;
   guard: () => void;
@@ -108,14 +107,7 @@ async function syncInsights({
     const syncedAt = new Date().toISOString();
     const rows: DailyAdRow[] = [];
     let chunkSkipped = 0;
-    for await (const page of graph.paginate(`${adAccountId}/insights`, {
-      level: "ad",
-      time_increment: 1,
-      time_range: JSON.stringify(chunk),
-      fields: INSIGHTS_FIELDS.join(","),
-      use_unified_attribution_setting: true,
-      limit: 500,
-    })) {
+    for await (const page of source.insightsPages(chunk)) {
       for (const raw of page) {
         const parsed = parseInsightsRow({ raw, purchaseActionType });
         if (parsed.kind === "ok") {
@@ -149,20 +141,6 @@ async function syncInsights({
   }
 
   return { rowsUpserted, skippedRows, firstSkipReason, deliveredAdIds: [...delivered] };
-}
-
-const accountInfoKeys = ["currency", "timezone_name"] as const;
-
-async function readAccountInfo(graph: GraphClient, adAccountId: string): Promise<{ currency: string | null; timezoneName: string | null }> {
-  const raw = await graph.get(adAccountId, { fields: "name,currency,timezone_name,account_status" });
-  const info: Record<(typeof accountInfoKeys)[number], string | null> = { currency: null, timezone_name: null };
-  if (raw !== null && typeof raw === "object") {
-    for (const key of accountInfoKeys) {
-      const value: unknown = Reflect.get(raw, key);
-      info[key] = typeof value === "string" && value !== "" ? value : null;
-    }
-  }
-  return { currency: info.currency, timezoneName: info.timezone_name };
 }
 
 /** Seams for tests; production passes nothing. */
@@ -216,7 +194,7 @@ export async function runMetaSync(request: SyncRequest, deps: SyncDeps = {}): Pr
 
   const { data: connection, error: connectionError } = await db
     .from("meta_connections")
-    .select("id, workspace_id, ad_account_id, currency, timezone_name, access_token_secret_id")
+    .select("id, workspace_id, ad_account_id, currency, timezone_name, provider")
     .eq("id", connectionId)
     .single();
   if (connectionError) return { kind: "failed", error: "Connection not found." };
@@ -247,22 +225,15 @@ export async function runMetaSync(request: SyncRequest, deps: SyncDeps = {}): Pr
     }
     const purchaseActionType = settings.purchase_action_type;
 
-    if (connection.access_token_secret_id === null) throw new SyncUserError("No Meta access token saved for this connection.");
-    const { data: token, error: tokenError } = await db.rpc("get_meta_token", { p_connection_id: connectionId });
-    if (tokenError || !token) throw new SyncUserError("Could not read the Meta access token.");
-
-    const env = getMetaEnv();
-    const graph = createGraphClient({
-      accessToken: token,
-      version: env.META_GRAPH_VERSION,
-      appSecret: env.META_APP_SECRET ?? null,
-      fetchImpl: deps.fetchImpl,
-      sleep: deps.sleep,
-      onUsage: usageGuard.record,
-    });
+    const opened = await openMetaSource({ db, connection, guard: usageGuard, fetchImpl: deps.fetchImpl, sleep: deps.sleep });
+    if (opened.kind === "unavailable") throw new SyncUserError(opened.message);
+    const { source } = opened;
 
     // Account currency / time zone: fill in if unknown, refuse a mismatch.
-    const account = await readAccountInfo(graph, connection.ad_account_id);
+    const account = await source.readAccount();
+    if (connection.provider === "zernio" && connection.currency !== null && account.currency === null) {
+      throw new SyncUserError(`Meta didn't say which currency this ad account uses, and its history is in ${connection.currency}. Try again later.`);
+    }
     if (connection.currency !== null && account.currency !== null && connection.currency !== account.currency) {
       throw new SyncUserError(`Ad account currency is ${account.currency} but this connection uses ${connection.currency}.`);
     }
@@ -295,10 +266,9 @@ export async function runMetaSync(request: SyncRequest, deps: SyncDeps = {}): Pr
     });
     const insights = await syncInsights({
       db,
-      graph,
+      source,
       workspaceId,
       connectionId,
-      adAccountId: connection.ad_account_id,
       range,
       purchaseActionType,
       guard: insightsGuard,
@@ -341,15 +311,7 @@ export async function runMetaSync(request: SyncRequest, deps: SyncDeps = {}): Pr
         logSync("hydration waiting", { ...logBase, until: hydration.until });
       } else {
         currentRun = await startRun({ db, workspaceId, connectionId, kind: "tree", range: null });
-        const result = await hydrateAds({
-          db,
-          graph,
-          guard: usageGuard,
-          workspaceId,
-          adAccountId: connection.ad_account_id,
-          deliveredAdIds: insights.deliveredAdIds,
-          listActive: true,
-        });
+        const result = await source.hydrate({ deliveredAdIds: insights.deliveredAdIds });
         await finishRun({
           db,
           runId: currentRun,
@@ -422,12 +384,7 @@ export async function runMetaSync(request: SyncRequest, deps: SyncDeps = {}): Pr
       return { kind: "throttled", retryAt };
     }
 
-    const userMessage =
-      error instanceof MetaApiError && error.kind === "auth"
-        ? "The Meta access token is invalid or expired. Save a new token for this connection."
-        : error instanceof MetaApiError && error.kind === "permission"
-          ? "The Meta token lacks permission for this ad account (needs ads_read)."
-          : message;
+    const userMessage = sourceErrorMessage({ provider: connection.provider, error }) ?? message;
     await setConnection({ status: "error", last_sync_error: shortError(userMessage) });
     warnSync("sync failed", { ...logBase, status: "failed", error: userMessage, totalElapsedMs: Date.now() - startedAt });
     return { kind: "failed", error: userMessage };
@@ -478,7 +435,7 @@ async function markFailedBestEffort({
   );
 }
 
-/** Quick read-only check that the saved token can pull level=ad Insights. */
+/** Quick read-only check that the connection can pull level=ad Insights. */
 export async function testMetaConnection(connectionId: number): Promise<
   | { kind: "ok"; account: { currency: string | null; timezoneName: string | null }; sampleRows: number; usage: MetaUsage | null }
   | { kind: "failed"; error: string; reason: "no_token" | "auth" | "permission" | "throttle" | "other" }
@@ -486,36 +443,17 @@ export async function testMetaConnection(connectionId: number): Promise<
   const db = createAdminClient();
   const { data: connection, error } = await db
     .from("meta_connections")
-    .select("ad_account_id, access_token_secret_id")
+    .select("id, workspace_id, ad_account_id, provider")
     .eq("id", connectionId)
     .single();
-  if (error || connection.access_token_secret_id === null) {
-    return { kind: "failed", reason: "no_token", error: "No Meta access token saved for this connection." };
-  }
-  const { data: token, error: tokenError } = await db.rpc("get_meta_token", { p_connection_id: connectionId });
-  if (tokenError || !token) return { kind: "failed", reason: "no_token", error: "Could not read the Meta access token." };
-
-  let usage: MetaUsage | null = null;
-  const env = getMetaEnv();
-  const graph = createGraphClient({
-    accessToken: token,
-    version: env.META_GRAPH_VERSION,
-    appSecret: env.META_APP_SECRET ?? null,
-    onUsage: (u) => {
-      usage = u;
-    },
-  });
+  if (error) return { kind: "failed", reason: "no_token", error: NO_TOKEN_MESSAGE };
+  const guard = createUsageGuard();
   try {
-    const account = await readAccountInfo(graph, connection.ad_account_id);
-    const page = await graph.get(`${connection.ad_account_id}/insights`, {
-      level: "ad",
-      date_preset: "yesterday",
-      time_increment: 1,
-      fields: "ad_id,date_start,spend,impressions",
-      limit: 5,
-    });
-    const data: unknown = page !== null && typeof page === "object" ? Reflect.get(page, "data") : null;
-    return { kind: "ok", account, sampleRows: Array.isArray(data) ? data.length : 0, usage };
+    const opened = await openMetaSource({ db, connection, guard });
+    if (opened.kind === "unavailable") return { kind: "failed", reason: "no_token", error: opened.message };
+    const account = await opened.source.readAccount();
+    const sampleRows = await opened.source.sampleInsights();
+    return { kind: "ok", account, sampleRows, usage: guard.latest() };
   } catch (caught) {
     if (caught instanceof MetaApiError) {
       const reason = caught.kind === "not_found" ? "other" : caught.kind;
