@@ -349,9 +349,8 @@ update public.workspace_billing set status = 'active' where workspace_id = 98000
 select pg_temp.sign_in(1);
 
 update public.editors set user_id = '00000000-0000-4000-8000-000000980003' where id = 980202;
-set local role authenticated;
+-- By the server only, since Migration 32 (account_workspace_lifecycle.test.sql).
 select is(pg_temp.affected($$delete from public.workspaces where id = 980001$$), 1::bigint, 'the workspace itself can still be deleted, whatever its plan');
-reset role;
 select is((select count(*) from public.workspace_members where workspace_id = 980001)
         + (select count(*) from public.editors where workspace_id = 980001), 0::bigint, 'with its owner, members and linked profiles');
 select is(pg_temp.err($$delete from auth.users where id = '00000000-0000-4000-8000-000000980001'$$), null, 'and then the account can go');

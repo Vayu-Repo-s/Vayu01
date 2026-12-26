@@ -16,7 +16,7 @@ export default function LoginPage(props: PageProps<"/login">) {
   );
 }
 async function Access({ searchParams }: PageProps<"/login">) {
-  const { next, mode, error } = await searchParams;
+  const { next, mode, error, deleted } = await searchParams;
   const initialMode = mode === "signup" ? "signup" : "signin";
   const googleEnabled = isGoogleSignInEnabled();
   const initialError =
@@ -24,6 +24,7 @@ async function Access({ searchParams }: PageProps<"/login">) {
   return (
     <LoginForm
       key={initialError ? `${initialMode}:${initialError}` : initialMode}
+      deleted={deleted === "account"}
       next={safeNextPath(next)}
       initialMode={initialMode}
       googleEnabled={googleEnabled}

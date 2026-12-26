@@ -234,3 +234,9 @@ describe("/login Continue with Google", () => {
     expect(html).toContain(OAUTH_FAILURE_MESSAGES.google_failed);
   });
 });
+
+it("confirms permanent deletion only for the account return path", async () => {
+  const message = "Your account has been permanently deleted.";
+  expect((await renderLoginPage({ deleted: "account" })).html).toContain(message);
+  expect((await renderLoginPage({ deleted: "workspace" })).html).not.toContain(message);
+});

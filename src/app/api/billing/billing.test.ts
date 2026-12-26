@@ -12,6 +12,13 @@ const clients = vi.hoisted((): { user: FakeClient | null; admin: FakeClient | nu
 vi.mock("@/lib/supabase/server", () => ({ createClient: async () => clients.user?.client }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => clients.admin?.client }));
 
+/** What after() was given: work for once the answer is sent. */
+const later = vi.hoisted((): { tasks: (() => Promise<void>)[] } => ({ tasks: [] }));
+vi.mock("next/server", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/server")>()),
+  after: (task: () => Promise<void>) => later.tasks.push(task),
+}));
+
 const report = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/monitoring/posthog-server", () => ({ reportServerError: report }));
 
@@ -40,6 +47,7 @@ const SECRET = `whsec_${KEY.toString("base64")}`;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  later.tasks = [];
   vi.stubEnv("BILLING_ENABLED", "true");
   vi.stubEnv("DODO_PAYMENTS_API_KEY", "key");
   vi.stubEnv("DODO_PAYMENTS_PRODUCT_ID", "pdt_flat");
@@ -460,6 +468,22 @@ describe("POST webhooks/dodo", () => {
     useAdmin(ok(outcome));
     expect((await webhook(signed())).status).toBe(200);
     expect(report).toHaveBeenCalledWith(expect.any(Error), { code: "billing_subscription_unmatched" });
+  });
+
+  it("reports a checkout paid after its workspace was deleted, and cancels it after the answer", async () => {
+    const admin = useAdmin(ok("abandoned"));
+    expect((await webhook(signed())).status).toBe(200);
+    expect(report).toHaveBeenCalledWith(expect.any(Error), { code: "billing_subscription_unmatched" });
+    expect(admin.calls.map((call) => call.table)).toEqual(["apply_billing_event"]);
+    expect(later.tasks).toHaveLength(1);
+    await later.tasks[0]?.();
+    expect(admin.calls.map((call) => call.table)).toContain("claim_pending_cleanup");
+  });
+
+  it("starts no cleanup for an ordinary event", async () => {
+    useAdmin(ok("applied"));
+    await webhook(signed());
+    expect(later.tasks).toEqual([]);
   });
 
   it.each([fail("db down"), ok("something new")])("answers 500 so Dodo retries when nothing was saved", async (result) => {

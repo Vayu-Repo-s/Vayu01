@@ -274,9 +274,11 @@ export async function requireWorkspaceMember(
  */
 const DATABASE_RULES: ReadonlyMap<string, string> = new Map([
   ["active_billing_payer", "Cancel the active subscription before removing the paying owner."],
+  ["confirm_name_mismatch", "The name doesn't match this workspace."],
   ["editor_archived", "This editor is archived. Reactivate them first."],
   ["invalid_cell_value", "That value doesn't fit this column."],
   ["last_owner_required", "A workspace needs at least one owner."],
+  ["member_not_admin", "Make this person an admin first."],
   ["product_archived", "This product is archived. Reactivate it first."],
   [
     "product_effective_roas_order",

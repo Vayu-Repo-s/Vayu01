@@ -1,10 +1,13 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
+import { retryPendingCleanup } from "@/lib/account/cleanup";
 import { apiError, readBodyWithLimit } from "@/lib/api/http";
 import { getWebhookConfig } from "@/lib/billing/config";
 import { billingDisabledResponse, billingMisconfiguredResponse } from "@/lib/billing/responses";
 import { applyOutcomeSchema, MAX_WEBHOOK_BYTES, readWebhook, type ApplyOutcome, type SubscriptionEvent } from "@/lib/billing/webhook";
 import { reportServerError } from "@/lib/monitoring/posthog-server";
 import { createAdminClient } from "@/lib/supabase/admin";
+
+const ROUTE = "/api/billing/webhooks/dodo";
 
 /**
  * POST /api/billing/webhooks/dodo (Dodo Payments; no session)
@@ -63,6 +66,12 @@ async function applyEvent({ event, productId }: { event: SubscriptionEvent; prod
     case "invalid_nonce":
     case "duplicate_subscription":
       reportServerError(new Error("A subscription matches no workspace."), { code: "billing_subscription_unmatched" });
+      break;
+    // Paid after the workspace or account was deleted. The database queued the
+    // cancellation; an operator may want to refund the payment.
+    case "abandoned":
+      reportServerError(new Error("A deleted workspace's checkout was paid."), { code: "billing_subscription_unmatched" });
+      after(() => retryPendingCleanup({ db: createAdminClient(), route: ROUTE }));
       break;
     default: {
       const unreachable: never = outcome;

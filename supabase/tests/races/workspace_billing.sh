@@ -18,6 +18,8 @@ WORK="$(mktemp -d)"
 
 cleanup() {
   run >/dev/null <<SQL
+-- A used checkout isn't kept in private.abandoned_checkouts.
+update private.billing_checkout_nonces set consumed_at = now() where user_id = '$USER_ID' and consumed_at is null;
 delete from public.workspaces where created_by = '$USER_ID';
 delete from private.user_trial_claims where user_id = '$USER_ID';
 delete from private.billing_webhook_events where event_id like 'race-$SUFFIX-%';

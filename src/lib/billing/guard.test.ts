@@ -99,6 +99,10 @@ const EXEMPT: ReadonlyMap<string, string> = new Map([
   ["DELETE api/workspaces/[workspaceId]/invites/[inviteId]", "takes access away"],
   ["DELETE api/workspaces/[workspaceId]/join-code", "takes access away"],
   ["DELETE api/workspaces/[workspaceId]/members/[userId]", "takes access away"],
+  ["POST api/workspaces/[workspaceId]/leave", "people can always leave"],
+  ["POST api/workspaces/[workspaceId]/members/[userId]/promote", "how an only owner becomes able to leave"],
+  ["DELETE api/workspaces/[workspaceId]", "people can always delete their data"],
+  ["DELETE api/account", "people can always delete their data"],
 ]);
 
 /** The smallest body each Meta route accepts: they learn the workspace from it. */

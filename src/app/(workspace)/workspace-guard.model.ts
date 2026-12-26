@@ -24,6 +24,11 @@ const workspaceSyncEventSchema = z.discriminatedUnion("kind", [
     nonce: z.string().min(1),
   }),
   z.object({
+    kind: z.literal("workspace_removed"),
+    workspaceId: z.number().int().positive(),
+    nonce: z.string().min(1),
+  }),
+  z.object({
     kind: z.literal("signed_out"),
     nonce: z.string().min(1),
   }),
@@ -38,6 +43,7 @@ type WorkspaceSyncInput =
       role: WorkspaceRole;
       destination: string;
     }
+  | { kind: "workspace_removed"; workspaceId: number }
   | { kind: "signed_out" };
 
 function nextSyncNonce(): string {
@@ -45,7 +51,7 @@ function nextSyncNonce(): string {
 }
 
 /**
- * Broadcasts a workspace switch or sign-out to other tabs in the same browser
+ * Broadcasts a workspace switch, last-workspace removal or sign-out to other tabs in the same browser
  * via BroadcastChannel with a localStorage storage-event fallback.
  */
 export function broadcastWorkspaceChange(input: WorkspaceSyncInput): void {
@@ -69,7 +75,7 @@ export function broadcastWorkspaceChange(input: WorkspaceSyncInput): void {
 }
 
 /**
- * Subscribes to cross-tab workspace switches and sign-out events via both
+ * Subscribes to cross-tab workspace switches, removals and sign-out events via both
  * BroadcastChannel and localStorage `storage` events, deduplicating by nonce.
  */
 export function subscribeWorkspaceChange(

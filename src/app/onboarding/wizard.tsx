@@ -709,6 +709,7 @@ export function OnboardingWizard({
 
       <div className="mt-6 flex items-center justify-between gap-2 text-xs text-muted-foreground">
         <span className="truncate">{email}</span>
+        <Link className="ml-auto hover:underline" href="/account">Account</Link>
         <SignOut />
       </div>
     </AccessCard>

@@ -108,7 +108,7 @@ export function readWebhook({ body, headers, secret }: { body: string; headers: 
   };
 }
 
-/** What apply_billing_event did. The last four may be money without access. */
+/** What apply_billing_event did. The last five may be money without access. */
 export const applyOutcomeSchema = z.enum([
   "applied",
   "duplicate",
@@ -118,5 +118,6 @@ export const applyOutcomeSchema = z.enum([
   "wrong_product",
   "invalid_nonce",
   "duplicate_subscription",
+  "abandoned",
 ]);
 export type ApplyOutcome = z.infer<typeof applyOutcomeSchema>;

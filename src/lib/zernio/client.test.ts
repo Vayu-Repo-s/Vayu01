@@ -268,4 +268,28 @@ describe("ads and logins", () => {
     const busy = setup(() => ({ status: 500 }));
     expect((await failure(busy.client.removeLogin("acc1"))).reason).toBe("other");
   });
+
+  it("lists every login of the asked profile only, whatever its platform or health", async () => {
+    const { client, calls } = setup(() => ({
+      body: {
+        accounts: [
+          { _id: "a1", profileId: PROFILE, platform: "metaads", isActive: false },
+          { _id: "a2", profileId: { _id: PROFILE }, platform: "facebook" },
+          { _id: "a3", profileId: "someone-else", platform: "metaads" },
+        ],
+      },
+    }));
+    await expect(client.listProfileAccountIds(PROFILE)).resolves.toEqual(["a1", "a2"]);
+    expect(calls[0]?.query).toMatchObject({ profileId: PROFILE });
+    await expect(setup(() => ({ status: 404 })).client.listProfileAccountIds(PROFILE)).resolves.toEqual([]);
+    expect((await failure(setup(() => ({ status: 500 })).client.listProfileAccountIds(PROFILE))).reason).toBe("other");
+  });
+
+  it("removes a profile, and never names it in an error", async () => {
+    const gone = setup(() => ({ status: 404 }));
+    await expect(gone.client.removeProfile("prof1")).resolves.toBeUndefined();
+    expect(gone.calls[0]).toMatchObject({ method: "DELETE", path: "/profiles/prof1" });
+    const refused = await failure(setup(() => ({ status: 400 })).client.removeProfile("prof1"));
+    expect(`${refused.message} ${JSON.stringify(refused)}`).not.toContain("prof1");
+  });
 });

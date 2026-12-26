@@ -78,9 +78,12 @@ export type FakeClient = {
 export function createFakeSupabase({
   respond,
   userId = "user-1",
+  sessionId,
 }: {
   respond: Responder;
   userId?: string | null;
+  /** The `session_id` claim. */
+  sessionId?: string;
 }): FakeClient {
   const calls: FakeCall[] = [];
   const broadcasts: FakeClient["broadcasts"] = [];
@@ -129,7 +132,7 @@ export function createFakeSupabase({
       getClaims: async () =>
         userId === null
           ? { data: null, error: { message: "no session" } }
-          : { data: { claims: { sub: userId } }, error: null },
+          : { data: { claims: { sub: userId, ...(sessionId === undefined ? {} : { session_id: sessionId }) } }, error: null },
     },
   };
   return { calls, broadcasts, client };

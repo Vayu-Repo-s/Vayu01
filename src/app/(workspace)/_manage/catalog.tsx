@@ -1,5 +1,6 @@
 "use client";
 
+import { canPromote } from "../../account/model";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -1104,6 +1105,7 @@ export function Team({
   const editors = useResource<{ editors: Editor[] }>(base + "/editors");
   const invites = useResource<{ invites: Invite[] }>(base + "/invites");
   const [inviteOpen, setInviteOpen] = useState(false);
+  const [promoting, setPromoting] = useState<{ id: string; name: string } | null>(null);
   const [removingMember, setRemovingMember] = useState<{ member: Member; displayName: string } | null>(null);
   const [search, setSearch] = useState("");
   const [admin, setAdmin] = useState(false);
@@ -1261,7 +1263,7 @@ export function Team({
           </div>
         </div>
 
-        {!inviteOpen && !removingMember && action.notice}
+        {!inviteOpen && !removingMember && !promoting && action.notice}
         {members.notice}
         {editors.notice}
 
@@ -1290,10 +1292,16 @@ export function Team({
                     {displayName}
                   </span>
                 </div>
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
                   <Badge variant="outline" className="shrink-0">
                     {workspaceRoleLabel(m.role, { distinguishPrimary: true })}
                   </Badge>
+                  {canPromote(owner, m.role) && (
+                    <Button size="sm" variant="outline" disabled={action.busy} onClick={() => {
+                      action.clear();
+                      setPromoting({ id: m.user_id, name: displayName });
+                    }}>Make Primary Admin</Button>
+                  )}
                   {removable && (
                     <Button
                       size="sm"
@@ -1510,6 +1518,36 @@ export function Team({
             </div>
           </fieldset>
         </form>
+      </ModalDialog>
+      <ModalDialog
+        open={promoting !== null}
+        onOpenChange={(open) => {
+          if (!open && !action.busy) {
+            action.clear();
+            setPromoting(null);
+          }
+        }}
+        preventDismiss={action.busy}
+        disableCloseButton={action.busy}
+        title="Make Primary Admin?"
+        description={`${promoting?.name} will have full control, including managing access, billing and deleting this workspace. You’ll remain a Primary Admin.`}
+      >
+        {action.notice}
+        <div className="mt-4 flex flex-wrap justify-end gap-2">
+          <Button variant="outline" disabled={action.busy} onClick={() => {
+            action.clear();
+            setPromoting(null);
+          }}>Cancel</Button>
+          <Button disabled={action.busy} onClick={() => {
+            if (!promoting || !owner) return;
+            void action.run(async () => {
+              await api(base + "/members/" + encodeURIComponent(promoting.id) + "/promote", "POST");
+              members.reload();
+              setPromoting(null);
+              return promoting.name + " is now a Primary Admin.";
+            }, "Updating role…");
+          }}>Make Primary Admin</Button>
+        </div>
       </ModalDialog>
       <ModalDialog
         open={removingMember !== null}

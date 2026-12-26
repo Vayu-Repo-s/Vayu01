@@ -25,6 +25,7 @@ import {
   Plus,
   Settings,
   Trophy,
+  UserRound,
   Users,
 } from "lucide-react";
 import { HomeIcon } from "@/components/analytics-dashboard/icons";
@@ -370,14 +371,15 @@ export function WorkspaceShell({
       }
     };
     const unsubscribeSync = subscribeWorkspaceChange((event) => {
-      if (event.kind === "signed_out") {
+      if (event.kind === "signed_out" || event.kind === "workspace_removed") {
+        if (event.kind === "workspace_removed" && event.workspaceId !== workspaceId) return;
         workspaceCache.clearAll();
         workspaceVerificationGate.markBlocked();
         setMismatchNavigating(true);
-        window.location.replace("/login");
+        window.location.replace(event.kind === "signed_out" ? "/login" : "/onboarding");
         return;
       }
-      if (event.workspaceId !== workspaceId || event.role !== role) {
+      if (event.destination === "/onboarding" || event.workspaceId !== workspaceId || event.role !== role) {
         workspaceCache.clearAll();
         workspaceVerificationGate.markBlocked();
         setMismatchNavigating(true);
@@ -756,6 +758,9 @@ export function WorkspaceShell({
                   </>
                 )}
                 <DashboardMenuSeparator />
+                <DashboardMenuItem asChild>
+                  <Link href="/account"><UserRound aria-hidden />Account</Link>
+                </DashboardMenuItem>
                 <DashboardMenuItem
                   onSelect={(event) => {
                     event.preventDefault();

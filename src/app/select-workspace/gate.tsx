@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { AccessCard, SignOut } from "@/components/access";
 import { Button } from "@/components/ui/button";
 import { redirect } from "next/navigation";
@@ -32,6 +33,7 @@ export async function SelectWorkspaceGate() {
         </Button>
         <div className="mt-6 flex items-center justify-between gap-2 text-xs text-muted-foreground">
           <span className="truncate">{email}</span>
+          <Link className="ml-auto hover:underline" href="/account">Account</Link>
           <SignOut />
         </div>
       </AccessCard>
@@ -49,6 +51,7 @@ export async function SelectWorkspaceGate() {
       <WorkspaceChooser initialWorkspaces={result.workspaces} />
       <div className="mt-6 flex items-center justify-between gap-2 text-xs text-muted-foreground">
         <span className="truncate">{email}</span>
+        <Link className="ml-auto hover:underline" href="/account">Account</Link>
         <SignOut />
       </div>
     </AccessCard>

@@ -248,7 +248,7 @@ function isLoginUrl(raw: string): boolean {
 
 /** The path with its ids left out, for the log. */
 function endpointOf(path: string): string {
-  return path.replace(/^\/(accounts|ads)\/(?!accounts$|insights$)[^/]+/, "/$1/:id");
+  return path.replace(/^\/(accounts|ads|profiles)\/(?!accounts$|insights$)[^/]+/, "/$1/:id");
 }
 
 type Query = Record<string, string | number | boolean | undefined>;
@@ -412,6 +412,19 @@ export function createZernioClient({
         .map((a) => ({ id: a._id, parentAccountId: a.parentAccountId ?? null }));
     },
 
+    /** Every login on this profile, of any platform and in any state. A profile that is gone has none. */
+    async listProfileAccountIds(profileId: string): Promise<string[]> {
+      try {
+        const { accounts } = read(profileAccountsSchema, await get("/accounts", { profileId }));
+        return accounts
+          .filter((a) => (typeof a.profileId === "string" ? a.profileId : a.profileId._id) === profileId)
+          .map((a) => a._id);
+      } catch (error) {
+        if (error instanceof ZernioError && error.reason === "not_found") return [];
+        throw error;
+      }
+    },
+
     async listAdAccounts(accountId: string): Promise<ZernioAdAccount[]> {
       return toAdAccounts(read(adAccountsSchema, await get("/ads/accounts", { accountId, limit: 1_000 })).accounts);
     },
@@ -508,6 +521,15 @@ export function createZernioClient({
     async removeLogin(accountId: string): Promise<void> {
       try {
         await send({ method: "DELETE", path: `/accounts/${encodeURIComponent(accountId)}` });
+      } catch (error) {
+        if (!(error instanceof ZernioError) || error.reason !== "not_found") throw error;
+      }
+    },
+
+    /** Zernio refuses this while the profile still has a login. One that is already gone counts as removed. */
+    async removeProfile(profileId: string): Promise<void> {
+      try {
+        await send({ method: "DELETE", path: `/profiles/${encodeURIComponent(profileId)}` });
       } catch (error) {
         if (!(error instanceof ZernioError) || error.reason !== "not_found") throw error;
       }

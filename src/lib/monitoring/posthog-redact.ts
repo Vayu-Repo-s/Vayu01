@@ -48,6 +48,7 @@ export const MONITORING_ERROR_CODES = [
   "zernio_account_problem",
   "zernio_connect_failed",
   "zernio_disconnect_failed",
+  "pending_cleanup_failed",
 ] as const;
 export type MonitoringErrorCode = (typeof MONITORING_ERROR_CODES)[number];
 
@@ -91,6 +92,7 @@ const MAX_FRAMES = 50;
 /** Every static path segment of the app; a test checks it against `src/app`. */
 export const STATIC_ROUTE_SEGMENTS: ReadonlySet<string> = new Set([
   "accept",
+  "account",
   "accounts",
   "ad-tree",
   "ads",
@@ -111,6 +113,7 @@ export const STATIC_ROUTE_SEGMENTS: ReadonlySet<string> = new Set([
   "connect-ad",
   "connections",
   "creative-library",
+  "deletion-status",
   "disconnect",
   "dodo",
   "editors",
@@ -122,6 +125,7 @@ export const STATIC_ROUTE_SEGMENTS: ReadonlySet<string> = new Set([
   "join",
   "join-code",
   "leaderboard",
+  "leave",
   "link-suggestions",
   "links",
   "login",
@@ -136,6 +140,7 @@ export const STATIC_ROUTE_SEGMENTS: ReadonlySet<string> = new Set([
   "portal",
   "products",
   "promo",
+  "promote",
   "remove-access",
   "reset-password",
   "scoreboard",

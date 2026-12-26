@@ -57,11 +57,13 @@ export function LoginForm({
   initialMode = "signin",
   googleEnabled = false,
   initialError,
+  deleted = false,
 }: {
   next: string;
   initialMode?: "signin" | "signup";
   googleEnabled?: boolean;
   initialError?: string;
+  deleted?: boolean;
 }) {
   const [creating, setCreating] = useState(initialMode === "signup");
   const [oauthError, setOauthError] = useState<string | null>(() =>
@@ -72,6 +74,11 @@ export function LoginForm({
       title={creating ? "Create your account" : "Sign in"}
       description={description(next, creating)}
     >
+      {deleted && (
+        <p role="status" className="mb-4 rounded-lg bg-muted px-4 py-3 text-sm">
+          Your account has been permanently deleted.
+        </p>
+      )}
       <Credentials
         key={String(creating)}
         next={next}

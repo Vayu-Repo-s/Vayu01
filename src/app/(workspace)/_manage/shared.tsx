@@ -1,3 +1,4 @@
+import type { DeletionBlockers } from "@/lib/account/deletion";
 import { useEffect, useState, useRef, useCallback } from "react";
 import { scheduleCancellable } from "@/lib/request-lifecycle";
 import { Button } from "@/components/ui/button";
@@ -13,6 +14,7 @@ export class ApiError extends Error {
     message: string,
     readonly status?: number,
     readonly reason?: string,
+    readonly blockers?: DeletionBlockers,
   ) {
     super(message);
   }
@@ -69,6 +71,7 @@ export async function api<T = unknown>(
       }),
       response.status,
       typeof body?.error?.reason === "string" ? body.error.reason : undefined,
+      body?.error?.blockers,
     );
   }
   if (method !== "GET") {

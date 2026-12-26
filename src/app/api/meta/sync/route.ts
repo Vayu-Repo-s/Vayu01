@@ -1,5 +1,6 @@
 import { after, NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
+import { retryPendingCleanup } from "@/lib/account/cleanup";
 import { apiError, findManageableConnection, readJson, requireUser } from "@/lib/api/http";
 import { requireActiveBilling } from "@/lib/billing/guard";
 import { reconcileStaleSyncs } from "@/lib/meta/bookkeeping";
@@ -158,6 +159,8 @@ export async function POST(request: NextRequest) {
         .eq("status", "syncing");
       await captureServerException(error, { code: "sync_bookkeeping_failed", route: "/api/meta/sync", routeType: "route" });
     }
+    // Nothing runs on a schedule yet, so a sync also picks up what a deletion left undone.
+    await retryPendingCleanup({ db: admin, route: "/api/meta/sync" });
   });
 
   return NextResponse.json(

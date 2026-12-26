@@ -272,6 +272,12 @@ export function problem(
 ) {
   if (status === 401) return "Your session expired. Sign in again.";
   if (isBillingRequired(status, error)) return pausedWriteMessage(canManage);
+  if (error?.reason === "billing_changed") return "Billing changed. Review the workspace and try again.";
+  if (error?.reason === "password_throttled") return "Too many password attempts. Wait a few minutes and try again.";
+  if (error?.reason === "password_incorrect") return "That password is incorrect. Try again.";
+  if (error?.reason === "reauth_required") return "Verify your identity again to continue.";
+  if (error?.reason === "workspace_owner_only") return "Only a Primary Admin can delete a workspace.";
+  if (error?.reason === "member_not_admin") return "Only an Admin can be promoted. Refresh the member list.";
   if (status === 403 && error?.reason === "cannot_self_approve") return "You cannot approve your own submission.";
   if (status === 403 && error?.reason === "brief_editor_only")
     return "You need an active editor profile in this workspace to do this.";

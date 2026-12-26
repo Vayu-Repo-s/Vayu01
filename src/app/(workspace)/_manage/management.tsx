@@ -5,6 +5,7 @@ import { BillingSettings } from "../_billing/view";
 import { currentWorkspace } from "../membership";
 import { Catalog, Team } from "./catalog";
 import { Connect } from "./connect";
+import { WorkspaceDanger } from "./delete-workspace";
 import { Setup } from "./setup";
 
 type Props = { section: "editors" | "team" | "assign" | "settings" };
@@ -16,7 +17,7 @@ export function Management(props: Props) {
   );
 }
 export async function ManagerGate({ section }: Props) {
-  const { id, role, userId } = await currentWorkspace();
+  const { id, name, role, userId, workspaces } = await currentWorkspace();
   if (role !== "owner" && role !== "admin") redirect("/my-performance");
   const base = "/api/workspaces/" + id;
   return (
@@ -48,6 +49,9 @@ export async function ManagerGate({ section }: Props) {
       )}
       {section === "settings" && (
         <Suspense fallback={null}><BillingSettings /></Suspense>
+      )}
+      {section === "settings" && role === "owner" && (
+        <WorkspaceDanger workspace={{ id, name, role }} memberships={workspaces} />
       )}
     </div>
   );

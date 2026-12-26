@@ -1736,6 +1736,15 @@ export type Database = {
         Returns: string
       }
       claim_avatar_upload: { Args: never; Returns: number }
+      claim_pending_cleanup: {
+        Args: { p_ids?: number[]; p_limit?: number }
+        Returns: {
+          attempts: number
+          id: number
+          kind: string
+          payload: Json
+        }[]
+      }
       connect_zernio_ad_account: {
         Args: {
           p_ad_account_id: string
@@ -1805,6 +1814,20 @@ export type Database = {
           workspace_id: number
         }[]
       }
+      delete_account: {
+        Args: { p_billing_enabled: boolean; p_user_id: string }
+        Returns: Json
+      }
+      delete_workspace: {
+        Args: {
+          p_billing_enabled: boolean
+          p_confirm_name: string
+          p_user_id: string
+          p_workspace_id: number
+          p_zernio_enabled: boolean
+        }
+        Returns: Json
+      }
       disable_workspace_join_code: {
         Args: { p_workspace_id: number }
         Returns: {
@@ -1819,6 +1842,18 @@ export type Database = {
           removing_account_id: string | null
           was_provider: Database["public"]["Enums"]["meta_connection_provider"]
         }[]
+      }
+      finish_pending_cleanup: {
+        Args: { p_error?: string; p_id: number }
+        Returns: undefined
+      }
+      get_account_deletion_status: {
+        Args: {
+          p_billing_enabled: boolean
+          p_session_id: string
+          p_user_id: string
+        }
+        Returns: Json
       }
       get_creative_library_editors: {
         Args: { p_workspace_id: number }
@@ -1850,6 +1885,13 @@ export type Database = {
         Returns: Json
       }
       get_meta_token: { Args: { p_connection_id: number }; Returns: string }
+      promote_workspace_owner: {
+        Args: { p_user_id: string; p_workspace_id: number }
+        Returns: {
+          role: Database["public"]["Enums"]["workspace_role"]
+          user_id: string
+        }[]
+      }
       regenerate_my_avatar: {
         Args: { p_workspace_id: number }
         Returns: string
@@ -1923,6 +1965,14 @@ export type Database = {
           outcome: string
           retry_after_seconds: number
           role: Database["public"]["Enums"]["workspace_role"]
+          workspace_id: number
+        }[]
+      }
+      leave_workspace: {
+        Args: { p_workspace_id: number }
+        Returns: {
+          role: Database["public"]["Enums"]["workspace_role"]
+          unlinked_editor_id: number
           workspace_id: number
         }[]
       }

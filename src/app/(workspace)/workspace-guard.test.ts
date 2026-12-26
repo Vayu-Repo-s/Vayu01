@@ -466,6 +466,14 @@ describe("cross-tab workspace sync & verification gate", () => {
     localStorage.setItem("other-key", JSON.stringify({ kind: "signed_out", nonce: "x" }));
     expect(received).toHaveLength(1);
 
+    broadcastWorkspaceChange({ kind: "workspace_removed", workspaceId: 28 });
+    expect(received).toHaveLength(2);
+    expect(received[1]).toMatchObject({ kind: "workspace_removed", workspaceId: 28 });
+    localStorage.setItem(WORKSPACE_SYNC_STORAGE_KEY, JSON.stringify({
+      kind: "workspace_removed", workspaceId: 0, nonce: "invalid",
+    }));
+    expect(received).toHaveLength(2);
+
     // Works via storage fallback even when BroadcastChannel is unavailable.
     vi.stubGlobal("BroadcastChannel", undefined);
     const fallbackReceived: WorkspaceSyncEvent[] = [];
@@ -473,6 +481,8 @@ describe("cross-tab workspace sync & verification gate", () => {
     broadcastWorkspaceChange({ kind: "signed_out" });
     expect(fallbackReceived).toHaveLength(1);
     expect(fallbackReceived[0]?.kind).toBe("signed_out");
+    broadcastWorkspaceChange({ kind: "workspace_removed", workspaceId: 28 });
+    expect(fallbackReceived[1]).toMatchObject({ kind: "workspace_removed", workspaceId: 28 });
     expect(WORKSPACE_SYNC_STORAGE_KEY).toBe("vayu.workspace-sync-event");
 
     unsubscribe();
