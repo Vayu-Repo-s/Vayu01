@@ -6,6 +6,7 @@ import { parseMetaAdsCsv } from "@/lib/meta/csv";
 import { planImport } from "@/lib/meta/plan";
 import { checkImportPlacement, ParentConflictError, writeImportPlan, type PlacementCheck } from "@/lib/meta/store";
 import { PURCHASE_ACTION_TYPES } from "@/lib/meta/types";
+import { forgetSyncedDays } from "@/lib/meta/synced-days";
 import { broadcastMetricsUpdated } from "@/lib/realtime/broadcast";
 import { reportServerError, type MonitoringContext } from "@/lib/monitoring/posthog-server";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -140,6 +141,13 @@ export async function POST(request: NextRequest) {
   const syncedAt = new Date().toISOString();
   let rowsUpserted: number;
   try {
+    // First, so a failed import can't leave the file's numbers marked as Meta's.
+    await forgetSyncedDays({
+      db: admin,
+      workspaceId: connection.workspace_id,
+      connectionId: connection.id,
+      dates: plan.days.map((d) => d.date),
+    });
     rowsUpserted = await writeImportPlan({
       db: admin,
       workspaceId: connection.workspace_id,

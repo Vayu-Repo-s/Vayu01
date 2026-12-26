@@ -47,6 +47,8 @@ function databases() {
     respond: (call) => {
       if (call.table === "set_meta_token") return token(call);
       if (call.table === "ads") return { data: null, error: null, count: 0 };
+      if (call.table === "workspace_settings") return ok({ meta_sync_days: 30, purchase_action_type: "omni_purchase" });
+      if (call.table === "meta_synced_days") return { data: null, error: null, count: 7 };
       if (call.table === "sync_runs") return ok([]);
       if (call.table === "workspace_members") return ok(eq(call, "workspace_id") === 10 && role !== null ? { role } : null);
       if (call.table === "get_workspace_billing") {

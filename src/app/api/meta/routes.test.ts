@@ -139,11 +139,13 @@ describe("GET /api/meta/connections hydration fields", () => {
   });
   const connectionOf = (call: FakeCall) => call.filters.find((f) => f.args[0] === "connection_id" || f.args[0] === "campaigns.connection_id")?.args[1];
 
-  function manager(overrides: { sync_runs?: (connectionId: unknown) => FakeResult; ads?: FakeResult } = {}) {
+  function manager(overrides: { sync_runs?: (connectionId: unknown) => FakeResult; ads?: FakeResult; ledger?: FakeResult } = {}) {
     return userClient((call) => {
       if (call.table === "workspace_members") return ok({ role: "owner" });
       if (call.table === "meta_connections") return ok([connectionRow(1), connectionRow(2)]);
       if (call.table === "ads") return overrides.ads ?? { data: null, error: null, count: connectionOf(call) === 1 ? 42 : 0 };
+      if (call.table === "workspace_settings") return ok({ meta_sync_days: 30, purchase_action_type: "omni_purchase" });
+      if (call.table === "meta_synced_days") return overrides.ledger ?? { data: null, error: null, count: connectionOf(call) === 1 ? 7 : 30 };
       if (call.table === "sync_runs") {
         return (
           overrides.sync_runs?.(connectionOf(call)) ??
@@ -169,6 +171,7 @@ describe("GET /api/meta/connections hydration fields", () => {
         }),
         expect.objectContaining({ id: 2, has_token: true, pending_hydration_count: 0, last_hydration_note: null }),
       ],
+      meta_sync_days: 30,
       zernio_enabled: false,
       zernio_pending_removal: false,
     });
@@ -209,9 +212,42 @@ describe("GET /api/meta/connections hydration fields", () => {
         expect.objectContaining({ id: 1, last_hydration_note: "Stopped: 5 ads in a row could not be read." }),
         expect.objectContaining({ id: 2, last_hydration_note: null }),
       ],
+      meta_sync_days: 30,
       zernio_enabled: false,
       zernio_pending_removal: false,
     });
+  });
+
+  it("adds the sync window and, per connection, the days read and still missing in it", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-26T20:00:00Z") }); // already the 27th in Kolkata
+    try {
+      const user = manager();
+      const body: unknown = await (await getConnections(listRequest())).json();
+      expect(body).toMatchObject({
+        meta_sync_days: 30,
+        connections: [
+          { id: 1, synced_days_count: 7, pending_backfill_days: 23 },
+          { id: 2, synced_days_count: 30, pending_backfill_days: 0 },
+        ],
+      });
+      const count = user.calls.find((c) => c.table === "meta_synced_days" && connectionOf(c) === 1);
+      expect(count?.selectOptions).toEqual({ count: "exact", head: true });
+      expect(count?.filters).toEqual([
+        { method: "eq", args: ["connection_id", 1] },
+        { method: "eq", args: ["purchase_action_type", "omni_purchase"] },
+        { method: "gte", args: ["metric_date", "2026-11-28"] },
+        { method: "lte", args: ["metric_date", "2026-12-27"] },
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("500s when the synced days can't be read", async () => {
+    manager({ ledger: fail("db down") });
+    const response = await getConnections(listRequest());
+    expect(response.status).toBe(500);
+    expect(JSON.stringify(await response.json())).not.toContain("db down");
   });
 
   it("500s when the backlog count can't be read", async () => {
@@ -219,5 +255,73 @@ describe("GET /api/meta/connections hydration fields", () => {
     const response = await getConnections(listRequest());
     expect(response.status).toBe(500);
     expect(JSON.stringify(await response.json())).not.toContain("db down");
+  });
+});
+
+describe("POST /api/meta/sync cooldown while days are missing", () => {
+  const minutesFromNow = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+
+  /** `synced` of the 30 days in the window were read; the claim finds no row, so the route explains why. */
+  function refusedClaim({ synced, connection }: { synced: number | null; connection: Record<string, unknown> }) {
+    const user = userClient((call) => {
+      if (call.table === "meta_connections") {
+        return ok({ id: 1, workspace_id: 10, ad_account_id: "act_123", currency: "INR", timezone_name: "Asia/Kolkata", status: "ok", provider: "meta_token" });
+      }
+      if (call.table === "workspace_settings") return ok({ meta_sync_days: 30, purchase_action_type: "omni_purchase" });
+      if (call.table === "meta_synced_days") return synced === null ? fail("db down") : { data: null, error: null, count: synced };
+      return ok(null);
+    });
+    state.admin = createFakeSupabase({
+      respond: (call) =>
+        call.table === "meta_connections" && call.op === "select"
+          ? ok({ status: "ok", last_manual_sync_at: minutesFromNow(-1), next_sync_allowed_at: null, updated_at: minutesFromNow(-1), ...connection })
+          : ok([]),
+    });
+    return user;
+  }
+  const claimRule = () => {
+    const claim = state.admin?.calls.find((c) => c.table === "meta_connections" && c.op === "update" && JSON.stringify(c.payload).includes("last_manual_sync_at"));
+    return String(claim?.filters.find((f) => f.method === "or")?.args[0]);
+  };
+  const send = () => postSync(json("/api/meta/sync", { connection_id: 1 }));
+
+  it("keeps the 5-minute cooldown when no day is missing", async () => {
+    refusedClaim({ synced: 30, connection: {} });
+    const response = await send();
+    expect(response.status).toBe(429);
+    expect(await response.json()).toMatchObject({ error: { code: "cooldown" } });
+    expect(claimRule()).toMatch(/^and\(or\(last_manual_sync_at\.is\.null,last_manual_sync_at\.lte\."[^"]+"\),or\(next_sync/);
+  });
+
+  it("drops only the cooldown from the claim when days are missing", async () => {
+    refusedClaim({ synced: 7, connection: { status: "syncing" } });
+    const response = await send();
+    expect(response.status).toBe(409); // one run at a time still holds
+    // The cooldown no longer applies, unless the last sync failed.
+    expect(claimRule()).toMatch(/^and\(or\(last_manual_sync_at\.is\.null,last_manual_sync_at\.lte\."[^"]+",status\.neq\.error\),/);
+    expect(claimRule()).toMatch(/,or\(next_sync_allowed_at\.is\.null,.*,or\(status\.neq\.syncing,updated_at\.lte\."[^"]+"\)\)$/);
+  });
+
+  it("keeps the cooldown after a failed sync, even when days are missing", async () => {
+    refusedClaim({ synced: 7, connection: { status: "error" } });
+    const response = await send();
+    expect(response.status).toBe(429);
+    expect(await response.json()).toMatchObject({ error: { code: "cooldown", retry_at: expect.any(String) } });
+  });
+
+  it("still waits for Meta's own limit when days are missing", async () => {
+    refusedClaim({ synced: 0, connection: { next_sync_allowed_at: minutesFromNow(10) } });
+    const response = await send();
+    expect(response.status).toBe(429);
+    expect(await response.json()).toMatchObject({ error: { code: "throttled" } });
+  });
+
+  it("500s without claiming when the synced days can't be read", async () => {
+    refusedClaim({ synced: null, connection: {} });
+    const response = await send();
+    expect(response.status).toBe(500);
+    expect(JSON.stringify(await response.json())).not.toContain("db down");
+    const updates = state.admin?.calls.filter((c) => c.table === "meta_connections" && c.op === "update") ?? [];
+    expect(updates.some((c) => JSON.stringify(c.payload).includes("last_manual_sync_at"))).toBe(false);
   });
 });

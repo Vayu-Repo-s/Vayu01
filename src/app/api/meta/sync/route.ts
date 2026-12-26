@@ -6,6 +6,7 @@ import { reconcileStaleSyncs } from "@/lib/meta/bookkeeping";
 import { CSV_ONLY_MESSAGE } from "@/lib/meta/connection-mode";
 import { evaluateManualSync, manualSyncClaimCutoffs } from "@/lib/meta/sync-guards";
 import { runMetaSync } from "@/lib/meta/sync-service";
+import { readSyncProgress, readSyncWindowSettings } from "@/lib/meta/synced-days";
 import { captureServerException, reportServerError } from "@/lib/monitoring/posthog-server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isZernioEnabled, zernioDisabledResponse } from "@/lib/zernio/env";
@@ -19,9 +20,15 @@ import { isZernioEnabled, zernioDisabledResponse } from "@/lib/zernio/env";
  *
  * Claims the connection with one conditional UPDATE (5-minute cooldown on
  * last_manual_sync_at, Meta backoff via next_sync_allowed_at, no overlapping
- * run), so two clicks can never start two syncs. Responds 202 and, after the
- * response, runs the attribution-window Insights sync first (saved and
- * broadcast as `metrics_updated` on `workspace:<id>` as soon as it is done),
+ * run), so two clicks can never start two syncs. While days of the workspace's
+ * sync window (`meta_sync_days`) were never read, the cooldown applies only
+ * after a failed sync (status `error`): a wider window, or a long backfill that
+ * stopped at its time budget, may continue at once. The other two rules always
+ * apply.
+ *
+ * Responds 202 and, after the response, runs the Insights sync first: only the
+ * days that are missing or not settled yet (sync-plan.ts), saved and
+ * broadcast as `metrics_updated` on `workspace:<id>` as soon as it is done,
  * then incremental ad-metadata hydration, which never undoes the Insights if
  * Meta throttles it. Progress is in sync_runs.
  *
@@ -63,12 +70,30 @@ export async function POST(request: NextRequest) {
     reportServerError(error, { code: "sync_bookkeeping_failed", route: "/api/meta/sync", routeType: "route" });
     return apiError("server_error", "Could not check earlier syncs.");
   }
+  let daysMissing: boolean;
+  try {
+    const progress = await readSyncProgress({
+      db: auth.supabase,
+      connectionId,
+      timeZone: found.connection.timezone_name,
+      settings: await readSyncWindowSettings({ db: auth.supabase, workspaceId: found.connection.workspace_id }),
+      now,
+    });
+    daysMissing = progress.pending_backfill_days > 0;
+  } catch (error) {
+    reportServerError(error, { code: "sync_bookkeeping_failed", route: "/api/meta/sync", routeType: "route" });
+    return apiError("server_error", "Could not check which days are already synced.");
+  }
+  // The status is checked inside the UPDATE, so a sync that fails meanwhile counts.
+  const cooldownRule =
+    `or(last_manual_sync_at.is.null,last_manual_sync_at.lte."${cooldownCutoff}"` +
+    (daysMissing ? ",status.neq.error)," : "),");
   const { data: claimed, error: claimError } = await admin
     .from("meta_connections")
     .update({ status: "syncing", last_manual_sync_at: nowIso })
     .eq("id", connectionId)
     .or(
-      `and(or(last_manual_sync_at.is.null,last_manual_sync_at.lte."${cooldownCutoff}"),` +
+      `and(${cooldownRule}` +
         `or(next_sync_allowed_at.is.null,next_sync_allowed_at.lte."${nowIso}"),` +
         `or(status.neq.syncing,updated_at.lte."${staleCutoff}"))`,
     )
@@ -84,6 +109,7 @@ export async function POST(request: NextRequest) {
     if (state === null) return apiError("not_found", "Connection not found.");
     const decision = evaluateManualSync({
       now,
+      daysMissing,
       state: {
         status: state.status,
         lastManualSyncAt: state.last_manual_sync_at ? new Date(state.last_manual_sync_at) : null,

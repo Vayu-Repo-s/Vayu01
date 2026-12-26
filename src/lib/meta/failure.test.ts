@@ -79,7 +79,7 @@ describe("runMetaSync", () => {
           error: null,
         };
       }
-      if (call.table === "workspace_settings") return { data: { purchase_action_type: "omni_purchase", attribution_settling_days: 7 }, error: null };
+      if (call.table === "workspace_settings") return { data: { purchase_action_type: "omni_purchase", attribution_settling_days: 7, meta_sync_days: 7 }, error: null };
       if (call.table === "sync_runs" && call.op === "insert") return { data: { id: 77 }, error: null };
       if (call.table === "campaigns") return rawError;
       return { data: call.op === "update" ? [{ id: 1 }] : [], error: null };

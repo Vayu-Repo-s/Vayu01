@@ -8,7 +8,6 @@ import {
   TRANSIENT_RETRY_DELAYS_MS,
   withSmallerLimit,
 } from "./graph";
-import { insightsRange } from "./dates";
 
 const TOKEN = "EAAB-test-token-not-real-0123456789";
 
@@ -159,17 +158,6 @@ describe("withSmallerLimit", () => {
 
   it.each([[String(MIN_PAGE_LIMIT)], ["10"], ["abc"], [undefined]])("returns null at or below the floor (%s)", (limit) => {
     expect(withSmallerLimit(url(limit))).toBeNull();
-  });
-});
-
-describe("insightsRange", () => {
-  const now = new Date("2026-12-18T20:00:00Z");
-  it("uses the ad account's time zone for today", () => {
-    expect(insightsRange({ mode: "hot", now, timeZone: "Asia/Kolkata", settlingDays: 7 })).toEqual({ since: "2026-12-19", until: "2026-12-19" });
-    expect(insightsRange({ mode: "hot", now, timeZone: "America/Los_Angeles", settlingDays: 7 })).toEqual({ since: "2026-12-18", until: "2026-12-18" });
-  });
-  it("backfills the attribution window", () => {
-    expect(insightsRange({ mode: "backfill", now, timeZone: null, settlingDays: 7 })).toEqual({ since: "2026-12-11", until: "2026-12-18" });
   });
 });
 

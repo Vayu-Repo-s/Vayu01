@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { asDb, createFakeSupabase, fail, ok, type FakeCall, type FakeResult } from "@/test/fake-supabase";
 import type { ClassifyResult } from "@/lib/classify/ad-sets";
 import { BookkeepingError } from "./bookkeeping";
-import { runMetaSync } from "./sync-service";
+import { addDays } from "./dates";
+import { HYDRATION_LATEST_START_MS, INSIGHTS_BUDGET_MS, runMetaSync } from "./sync-service";
 
 vi.mock("@/lib/supabase/admin", () => ({
   createAdminClient: () => {
@@ -46,7 +47,7 @@ function database(override?: (call: FakeCall) => FakeResult | undefined) {
       if (call.op === "rpc") return ok("meta-token");
       if (call.table === "meta_connections" && call.op === "select") return ok(CONNECTION);
       if (call.table === "workspace_settings") {
-        return ok({ purchase_action_type: "omni_purchase", attribution_settling_days: 7 });
+        return ok({ purchase_action_type: "omni_purchase", attribution_settling_days: 7, meta_sync_days: 7 });
       }
       if (call.table === "sync_runs" && call.op === "insert") return ok({ id: 77 });
       if (call.op === "update") return ok([{ id: 1 }]);
@@ -61,7 +62,7 @@ describe("runMetaSync bookkeeping", () => {
   it("succeeds and broadcasts only ids, time and source (no financial fields)", async () => {
     const fake = database();
     const outcome = await runMetaSync(request, { db: asDb(fake), fetchImpl });
-    expect(outcome).toEqual({ kind: "ok", rowsUpserted: 0, skippedRows: 0, hydration: { kind: "not_requested" } });
+    expect(outcome).toEqual({ kind: "ok", rowsUpserted: 0, skippedRows: 0, remainingDays: 0, hydration: { kind: "not_requested" } });
 
     expect(fake.broadcasts).toHaveLength(1);
     const [message] = fake.broadcasts;
@@ -272,6 +273,7 @@ function world(w: World) {
       return ok({
         purchase_action_type: "omni_purchase",
         attribution_settling_days: 7,
+        meta_sync_days: 7,
       });
     if (c.table === "sync_runs" && c.op === "insert") return ok({ id: (runId += 1) });
     if (c.table === "sync_runs" && c.op === "select")
@@ -769,7 +771,7 @@ describe("runMetaSync: date-chunked Insights and transient retries", () => {
     expect(outcome).toMatchObject({ kind: "ok", rowsUpserted: 3 });
 
     const ranges = insightsPaths(w.metaCalls).map(timeRange);
-    expect(ranges).toHaveLength(8); // 7 settling days + today
+    expect(ranges).toHaveLength(7); // meta_sync_days, today included
     for (const r of ranges) expect(Reflect.get(Object(r), "since")).toBe(Reflect.get(Object(r), "until"));
     const sinces = ranges.map((r) => String(Reflect.get(Object(r), "since")));
     expect([...sinces].sort().reverse()).toEqual(sinces);
@@ -778,7 +780,7 @@ describe("runMetaSync: date-chunked Insights and transient retries", () => {
     expect(metricUpserts(w.fake).map((c) => (Array.isArray(c.payload) ? c.payload.length : 0))).toEqual([1, 2]);
     const chunks = info.mock.calls.filter((args) => args[0] === "[meta-sync] insights chunk").map((args) => args[1]);
     expect(chunks).toHaveLength(ranges.length);
-    expect(chunks[0]).toMatchObject({ connectionId: 1, since: sinces[0], until: sinces[0], rowsUpserted: expect.any(Number) });
+    expect(chunks[0]).toMatchObject({ connectionId: 1, day: sinces[0], rowsUpserted: expect.any(Number) });
     expect(chunks.map((c) => Reflect.get(Object(c), "rowsUpserted")).reduce((a: number, b) => a + Number(b), 0)).toBe(3);
   });
 
@@ -797,6 +799,9 @@ describe("runMetaSync: date-chunked Insights and transient retries", () => {
     expect(insightsCall).toBe(2); // auth is never retried
     expect(metricUpserts(w.fake)).toHaveLength(1);
     expect(runUpdates(w.fake)).toContainEqual(expect.objectContaining({ status: "failed", rows_upserted: 2 }));
+    // The saved day shows up without a reload, but the account doesn't count as synced.
+    expect(w.fake.broadcasts).toHaveLength(1);
+    expect(w.fake.calls.some((c) => c.table === "meta_connections" && JSON.stringify(c.payload ?? null).includes("last_synced_at"))).toBe(false);
   });
 
   it("ends the run failed with a clear error when a saved ad would change parent", async () => {
@@ -836,6 +841,216 @@ describe("runMetaSync: date-chunked Insights and transient retries", () => {
     });
     expect(outcome).toMatchObject({ kind: "ok", rowsUpserted: 1 });
     expect(waits).toEqual([1_000, 3_000]);
+  });
+});
+
+describe("runMetaSync: Smart Sync", () => {
+  const backfill = { connectionId: 1, includeTree: false, insights: "backfill" } as const;
+  /** 26 December, 15:30 in Kolkata. */
+  const NOW = new Date("2026-12-26T10:00:00Z");
+  const TODAY = "2026-12-26";
+  type LedgerRow = { metric_date: string; synced_at: string; purchase_action_type: string };
+
+  /** A database that keeps the ledger, so one sync can follow another. */
+  function smart({ syncDays, ledger = [], refuseLedger = false }: { syncDays: number; ledger?: LedgerRow[]; refuseLedger?: boolean }) {
+    const w = world({ delivered: [], active: [], hydrated: [], videosWithLength: [] });
+    const settings = { purchase_action_type: "omni_purchase", attribution_settling_days: 7, meta_sync_days: syncDays };
+    const rows = new Map(ledger.map((row) => [row.metric_date, row]));
+    const filter = (c: FakeCall, method: string, column: string) =>
+      String(c.filters.find((f) => f.method === method && f.args[0] === column)?.args[1]);
+    const fake = createFakeSupabase({
+      respond: (c) => {
+        if (c.table === "workspace_settings") return ok(settings);
+        if (c.table !== "meta_synced_days") return w.respond(c);
+        if (c.op === "upsert") {
+          if (refuseLedger) return fail("ledger down");
+          const payload = Object(c.payload);
+          const date = String(Reflect.get(payload, "metric_date"));
+          rows.set(date, {
+            metric_date: date,
+            synced_at: String(Reflect.get(payload, "synced_at")),
+            purchase_action_type: String(Reflect.get(payload, "purchase_action_type")),
+          });
+          return ok(null);
+        }
+        expect(filter(c, "eq", "connection_id")).toBe("1");
+        return ok(
+          [...rows.values()].filter(
+            (row) =>
+              row.purchase_action_type === filter(c, "eq", "purchase_action_type") &&
+              row.metric_date >= filter(c, "gte", "metric_date") &&
+              row.metric_date <= filter(c, "lte", "metric_date"),
+          ),
+        );
+      },
+    });
+    let elapsed = 0;
+    let msPerDay = 0;
+    let failOn: string | null = null;
+    let asked: string[] = [];
+    const timed: typeof fetch = async (input) => {
+      const url = new URL(String(input));
+      if (!url.pathname.endsWith("/insights")) return w.fetchImpl(input);
+      const day = String(Reflect.get(Object(JSON.parse(url.searchParams.get("time_range") ?? "null")), "since"));
+      asked.push(day);
+      if (day === failOn) return Response.json({ error: { message: "Error validating access token", code: 190 } }, { status: 400 });
+      elapsed += msPerDay;
+      return Response.json({ data: [] });
+    };
+    return {
+      fake,
+      rows,
+      settings,
+      metaCalls: w.metaCalls,
+      set: (next: { msPerDay?: number; failOn?: string | null }) => {
+        msPerDay = next.msPerDay ?? msPerDay;
+        failOn = next.failOn === undefined ? failOn : next.failOn;
+      },
+      /** Runs one sync and returns its outcome with the days it asked Meta for. */
+      sync: async (body: Parameters<typeof runMetaSync>[0] = backfill) => {
+        asked = [];
+        elapsed = 0;
+        const outcome = await runMetaSync(body, {
+          db: asDb(fake),
+          fetchImpl: timed,
+          sleep: async () => undefined,
+          now: () => new Date(NOW.getTime() + elapsed),
+        });
+        return { outcome, asked };
+      },
+    };
+  }
+
+  it("records every day it read, days without any ad included", async () => {
+    const s = smart({ syncDays: 7 });
+    const { asked } = await s.sync();
+    expect(asked).toHaveLength(7);
+    const writes = s.fake.calls.filter((c) => c.table === "meta_synced_days" && c.op === "upsert");
+    expect(writes.map((c) => c.payload)).toEqual(
+      asked.map((day) => ({
+        connection_id: 1,
+        workspace_id: 10,
+        metric_date: day,
+        synced_at: NOW.toISOString(),
+        purchase_action_type: "omni_purchase",
+      })),
+    );
+    expect(s.fake.calls.some((c) => c.table === "ad_daily_metrics" && c.op === "upsert")).toBe(false);
+  });
+
+  it("7 days, then 30: reads exactly the 23 missing days; again: only today", async () => {
+    const s = smart({ syncDays: 7 });
+    await s.sync();
+    s.settings.meta_sync_days = 30;
+    const wider = await s.sync();
+    expect(wider.asked).toHaveLength(23);
+    expect(wider.asked[0]).toBe("2026-12-19");
+    expect(wider.asked.at(-1)).toBe("2026-11-27");
+    expect((await s.sync()).asked).toEqual([TODAY]);
+    expect(s.rows.size).toBe(30);
+  });
+
+  it("reads a day that left the window once more when it hadn't settled", async () => {
+    const left = { metric_date: "2026-12-19", synced_at: "2026-12-25T10:00:00Z", purchase_action_type: "omni_purchase" };
+    const s = smart({ syncDays: 7, ledger: [left] });
+    const { asked } = await s.sync();
+    expect(asked).toHaveLength(8);
+    expect(asked.at(-1)).toBe("2026-12-19");
+    expect((await s.sync()).asked).toEqual([TODAY]);
+  });
+
+  it("reads the days again when the purchase action type changed", async () => {
+    const s = smart({ syncDays: 7 });
+    await s.sync();
+    s.settings.purchase_action_type = "offsite_conversion.fb_pixel_purchase";
+    expect((await s.sync()).asked).toHaveLength(7);
+  });
+
+  it("stops cleanly at the time budget, and the next sync continues with the days left", async () => {
+    const s = smart({ syncDays: 90 });
+    s.set({ msPerDay: INSIGHTS_BUDGET_MS / 40 });
+    const first = await s.sync();
+    expect(first.asked).toHaveLength(40);
+    expect(first.outcome).toMatchObject({ kind: "ok", remainingDays: 50 });
+    const run = s.fake.calls.filter((c) => c.table === "sync_runs" && c.op === "update").at(-1);
+    expect(run?.payload).toMatchObject({
+      status: "succeeded",
+      error: "Stopped at the time limit: 50 days left for the next sync.",
+      date_from: addDays(TODAY, -39),
+    });
+    const connection = s.fake.calls.filter((c) => c.table === "meta_connections" && c.op === "update").map((c) => c.payload);
+    expect(connection).toContainEqual({ last_synced_at: expect.any(String) });
+    expect(connection.at(-1)).toMatchObject({ status: "ok" });
+    expect(s.fake.broadcasts).toHaveLength(1);
+
+    s.set({ msPerDay: 0 });
+    const second = await s.sync();
+    expect(second.asked).toHaveLength(50);
+    expect(second.asked[0]).toBe(addDays(TODAY, -40));
+    expect(second.outcome).toMatchObject({ kind: "ok", remainingDays: 0 });
+    expect(s.rows.size).toBe(90);
+  });
+
+  it("always reads at least one day, however slow", async () => {
+    const s = smart({ syncDays: 3 });
+    s.set({ msPerDay: INSIGHTS_BUDGET_MS * 2 });
+    const { asked, outcome } = await s.sync();
+    expect(asked).toEqual([TODAY]);
+    expect(outcome).toMatchObject({ kind: "ok", remainingDays: 2 });
+  });
+
+  it("leaves ad metadata for the next sync when little time is left, with the connection ok", async () => {
+    const s = smart({ syncDays: 7 });
+    s.set({ msPerDay: HYDRATION_LATEST_START_MS / 7 + 1 });
+    const { outcome } = await s.sync({ ...backfill, includeTree: true });
+    expect(outcome).toMatchObject({ kind: "ok", remainingDays: 0, hydration: { kind: "deferred" } });
+    expect(s.metaCalls.some((u) => u.pathname.endsWith("/ads"))).toBe(false);
+    const connection = s.fake.calls.filter((c) => c.table === "meta_connections" && c.op === "update").at(-1);
+    expect(connection?.payload).toMatchObject({ status: "ok" });
+  });
+
+  it("hydrates an ad delivered on a day that isn't read again", async () => {
+    const w = world({ delivered: [], active: [], hydrated: [], videosWithLength: [] });
+    const fake = createFakeSupabase({
+      respond: (c) => (c.table === "ads" && c.columns?.includes("ad_daily_metrics!inner") ? ok([{ meta_ad_id: "777" }]) : w.respond(c)),
+    });
+    const outcome = await runMetaSync(treeRequest, { db: asDb(fake), fetchImpl: w.fetchImpl, sleep: async () => undefined, now: () => NOW });
+    expect(outcome).toMatchObject({ kind: "ok", hydration: { kind: "complete", counts: { candidates: 1, hydrated: 1 } } });
+    expect(adDetailPaths(w.metaCalls)).toEqual(["777"]);
+    const read = fake.calls.find((c) => c.columns?.includes("ad_daily_metrics!inner"));
+    expect(read?.filters).toEqual(
+      expect.arrayContaining([
+        { method: "eq", args: ["workspace_id", 10] },
+        { method: "eq", args: ["campaigns.connection_id", 1] },
+        { method: "gte", args: ["ad_daily_metrics.date", "2026-12-20"] },
+      ]),
+    );
+  });
+
+  it("still hydrates this run's ads when the stored ones can't be read", async () => {
+    const w = world({ delivered: ["333"], active: [], hydrated: [], videosWithLength: [] });
+    const fake = createFakeSupabase({
+      respond: (c) => (c.columns?.includes("ad_daily_metrics!inner") ? fail("read down") : w.respond(c)),
+    });
+    const outcome = await runMetaSync(treeRequest, { db: asDb(fake), fetchImpl: w.fetchImpl, sleep: async () => undefined, now: () => NOW });
+    expect(outcome).toMatchObject({ kind: "ok", hydration: { kind: "complete", counts: { hydrated: 1 } } });
+  });
+
+  it("keeps the days before a failure and never records the failed one", async () => {
+    const s = smart({ syncDays: 7 });
+    s.set({ failOn: "2026-12-24" });
+    expect((await s.sync()).outcome.kind).toBe("failed");
+    expect([...s.rows.keys()]).toEqual(["2026-12-26", "2026-12-25"]);
+    s.set({ failOn: null });
+    expect((await s.sync()).asked).toEqual(["2026-12-24", "2026-12-23", "2026-12-22", "2026-12-21", "2026-12-20"]);
+  });
+
+  it("never reports success when a day can't be recorded", async () => {
+    const s = smart({ syncDays: 7, refuseLedger: true });
+    await expect(s.sync()).rejects.toThrow(BookkeepingError);
+    expect(s.fake.broadcasts).toHaveLength(0);
+    const connection = s.fake.calls.filter((c) => c.table === "meta_connections" && c.op === "update").at(-1);
+    expect(connection?.payload).toMatchObject({ status: "error" });
   });
 });
 

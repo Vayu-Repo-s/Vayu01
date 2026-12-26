@@ -26,6 +26,7 @@ export type OnboardingDraft = {
   breakeven_roas: number;
   target_hook_rate_pct: number;
   target_hold_rate_pct: number;
+  meta_sync_days: number;
   formula_feedback: string | null;
 };
 
@@ -37,5 +38,6 @@ export const EMPTY_ONBOARDING_DRAFT: OnboardingDraft = {
   breakeven_roas: DEFAULT_ONBOARDING_TARGETS.breakeven_roas,
   target_hook_rate_pct: DEFAULT_ONBOARDING_TARGETS.target_hook_rate_pct,
   target_hold_rate_pct: DEFAULT_ONBOARDING_TARGETS.target_hold_rate_pct,
+  meta_sync_days: 7,
   formula_feedback: null,
 };

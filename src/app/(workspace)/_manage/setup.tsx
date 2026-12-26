@@ -1,5 +1,7 @@
 "use client";
 
+import { SyncWindow } from "./sync-window";
+import { validSyncDays } from "./sync-days";
 import { NativeSelect } from "./native-select";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
@@ -18,7 +20,7 @@ import {
 import { beginRequest, type ActiveRequest } from "@/lib/request-lifecycle";
 import { cn } from "@/lib/utils";
 import type { EditableSettings } from "@/lib/workspaces/settings";
-import { connectionBody, csvFileError, settingsPatch, syncBannerStale } from "./model";
+import { connectionBody, csvFileError, settingsPatch, syncCoverage, syncBannerStale } from "./model";
 import { SectionTabs, type SectionTabItem } from "./section-tabs";
 import { api, ApiError, Control, grid, Panel, selectClass, useAction, useResource } from "./shared";
 import {
@@ -52,6 +54,8 @@ type Account = {
   last_synced_at: string | null;
   last_sync_error: string | null;
   next_sync_allowed_at?: string | null;
+  synced_days_count?: number;
+  pending_backfill_days?: number;
   pending_hydration_count?: number;
   last_hydration_note?: string | null;
 };
@@ -180,7 +184,11 @@ export function Setup({ workspace, base, role }: { workspace: number; base: stri
       setTab(resolveSettingsTab(urlTabParam));
     }
   }
+  const settingsResource = useResource<{ settings: EditableSettings }>(base + "/settings");
+  const scoringAction = useAction();
+  const historyAction = useAction();
   const accounts = useResource<{
+    meta_sync_days?: number;
     connections: Account[];
     zernio_enabled?: boolean;
     zernio_pending_removal?: boolean;
@@ -401,7 +409,7 @@ export function Setup({ workspace, base, role }: { workspace: number; base: stri
     (accounts.data !== undefined && connections.length === 0 && !zernioEnabled);
   const showConnectEmpty =
     accounts.data !== undefined && connections.length === 0 && zernioEnabled && !showForm;
-  const anyBusy = action.busy || zernioBusy;
+  const anyBusy = action.busy || zernioBusy || historyAction.busy || scoringAction.busy;
 
   const tabs: SectionTabItem<SettingsTab>[] = [
     {
@@ -478,6 +486,36 @@ export function Setup({ workspace, base, role }: { workspace: number; base: stri
             )}
           </div>
         </div>
+
+        {accounts.data?.meta_sync_days !== undefined && (
+          <form
+            method="post"
+            className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-4"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const days = Number(new FormData(event.currentTarget).get("meta_sync_days"));
+              if (!validSyncDays(days)) return;
+              void historyAction.run(async () => {
+                if (days === accounts.data?.meta_sync_days) return "No changes to save.";
+                await api(base + "/settings", "PATCH", { meta_sync_days: days });
+                reload();
+                settingsResource.reload();
+                return "History saved. Use the sync button on an account to fetch missing days.";
+              });
+            }}
+          >
+            <div className="min-w-0 flex-1 basis-64">
+              <SyncWindow
+                key={accounts.data.meta_sync_days}
+                initialDays={accounts.data.meta_sync_days}
+                disabled={anyBusy}
+                onChange={historyAction.clear}
+              />
+            </div>
+            <Button size="sm" type="submit" disabled={anyBusy}>Save history</Button>
+            {historyAction.notice}
+          </form>
+        )}
 
         {returnBanner && (
           <div
@@ -818,6 +856,7 @@ export function Setup({ workspace, base, role }: { workspace: number; base: stri
                 const mode = connectionModeOf(a);
                 const caps = connectionCapabilitiesOf(a);
                 const isCsvOnly = mode === "csv_only";
+                const coverage = isCsvOnly ? null : syncCoverage(accounts.data?.meta_sync_days, a);
                 const canDisconnect = provider === "zernio" || provider === "meta_token";
                 return (
                   <li
@@ -825,7 +864,7 @@ export function Setup({ workspace, base, role }: { workspace: number; base: stri
                     className="flex flex-col gap-3 px-4 py-4 text-sm sm:px-5"
                   >
                     <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="flex min-w-0 flex-1 items-start gap-3">
+                      <div className="flex min-w-0 flex-1 basis-64 items-start gap-3">
                         <span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-lg border border-border/80 bg-muted/35 text-muted-foreground">
                           {isCsvOnly ? (
                             <FileSpreadsheet aria-hidden size={16} />
@@ -859,6 +898,9 @@ export function Setup({ workspace, base, role }: { workspace: number; base: stri
                             {a.currency ?? "No currency"} · {connectionSourceLabel(a)} ·{" "}
                             {syncSummary({ ...a, mode })}
                           </p>
+                          {coverage && (
+                            <p className="mt-1 text-xs text-muted-foreground">{coverage.text}</p>
+                          )}
                           {!isCsvOnly && (
                             <>
                               {a.last_sync_error && (
@@ -885,7 +927,7 @@ export function Setup({ workspace, base, role }: { workspace: number; base: stri
                         </div>
                       </div>
 
-                      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                      <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
                         {caps.test && (
                           <Button
                             size="sm"
@@ -966,7 +1008,7 @@ export function Setup({ workspace, base, role }: { workspace: number; base: stri
                               }, "Starting sync…")
                             }
                           >
-                            Sync now
+                            {coverage?.continueSync ? "Continue sync" : "Sync now"}
                           </Button>
                         )}
                       </div>
@@ -1067,7 +1109,13 @@ export function Setup({ workspace, base, role }: { workspace: number; base: stri
         aria-labelledby="settings-tab-scoring"
         hidden={tab !== "scoring"}
       >
-        <Settings base={base} />
+        <Settings
+          base={base}
+          resource={settingsResource}
+          action={scoringAction}
+          busy={anyBusy}
+          reloadAccounts={reload}
+        />
       </div>
     </div>
   );
@@ -1562,6 +1610,15 @@ function ScoringForm({
         </div>
       </details>
 
+      <div className="min-w-0 rounded-xl border border-border bg-card p-5">
+        <SyncWindow
+          key={settings.meta_sync_days}
+          initialDays={settings.meta_sync_days}
+          label="Meta data sync"
+          disabled={busy}
+        />
+      </div>
+
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-5 py-3.5">
         <div className="min-w-0 text-xs text-muted-foreground">
           {notice ?? "Changes apply to future views immediately."}
@@ -1574,10 +1631,15 @@ function ScoringForm({
   );
 }
 
-function Settings({ base }: { base: string }) {
+function Settings({ base, resource, action, busy, reloadAccounts }: {
+  base: string;
+  resource: ReturnType<typeof useResource<{ settings: EditableSettings }>>;
+  action: ReturnType<typeof useAction>;
+  busy: boolean;
+  reloadAccounts: () => void;
+}) {
   const url = base + "/settings";
-  const { data, reload, notice } = useResource<{ settings: EditableSettings }>(url);
-  const action = useAction();
+  const { data, reload, notice } = resource;
   const settings = data?.settings;
   return (
     <div className="flex min-w-0 flex-col gap-5">
@@ -1590,9 +1652,10 @@ function Settings({ base }: { base: string }) {
       {notice}
       {settings && (
         <ScoringForm
-          key={JSON.stringify(settings)}
+          // Saving history in Meta accounts must preserve unsaved scoring edits.
+          key={JSON.stringify({ ...settings, meta_sync_days: undefined, updated_at: undefined, updated_by: undefined })}
           settings={settings}
-          busy={action.busy}
+          busy={busy}
           notice={action.notice}
           onSubmit={(formData) => {
             const patch = settingsPatch(formData, settings);
@@ -1600,6 +1663,7 @@ function Settings({ base }: { base: string }) {
               if (!Object.keys(patch).length) return "No changes to save.";
               await api(url, "PATCH", patch);
               reload();
+              if ("meta_sync_days" in patch) reloadAccounts();
               return "Scoring settings saved.";
             });
           }}

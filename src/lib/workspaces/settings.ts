@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MAX_SYNC_DAYS } from "@/lib/meta/sync-plan";
 import { currencyCodeSchema } from "@/lib/validation/editor-spend";
 import { pgNumeric, thousandths, type FieldIssue } from "./numeric";
 
@@ -43,6 +44,8 @@ export const settingsFieldsSchema = z.strictObject({
   purchase_action_type: z.enum(["omni_purchase", "offsite_conversion.fb_pixel_purchase"]),
   attribution_setting: z.string().trim().min(1).max(64),
   attribution_settling_days: z.number().int().min(0).max(28),
+  /** Calendar days, today included, that a Meta sync covers. */
+  meta_sync_days: z.number().int().min(1).max(MAX_SYNC_DAYS),
 
   win_unit_mode: z.enum(["unique_video_id", "ad_id"]),
   win_rule: z.enum(["roas", "cpa", "min_purchases"]),
@@ -111,7 +114,7 @@ export type SettingsPatch = z.infer<typeof settingsPatchSchema>;
 export const storedSettingsSchema = z.object(settingsFieldsSchema.shape);
 
 export const SETTINGS_COLUMNS =
-  "workspace_id, purchase_action_type, attribution_setting, attribution_settling_days, win_unit_mode, win_rule, target_cpa, min_purchases_for_win, min_spend_qualified, min_impressions_hook, min_3s_views_hold, min_qualified_videos_for_tier, breakeven_roas, target_roas, target_hook_rate_pct, target_hold_rate_pct, target_outbound_ctr_pct, target_win_rate_pct, target_avg_revisions, target_response_hours, target_creation_hours, target_revision_hours, w_creative_roas, w_creative_win_rate, w_creative_hook_rate, w_creative_hold_rate, w_creative_outbound_ctr, w_ops_creation_time, w_ops_revisions, w_ops_revision_time, w_ops_response_time, creative_weight, operations_weight, volume_weight, target_weekly_approved_videos, matrix_split_score, tier_excellent_score, tier_strong_score, editor_count_estimate, monthly_editor_spend, editor_spend_currency, formula_feedback, onboarding_completed_at, updated_at, updated_by";
+  "workspace_id, purchase_action_type, attribution_setting, attribution_settling_days, meta_sync_days, win_unit_mode, win_rule, target_cpa, min_purchases_for_win, min_spend_qualified, min_impressions_hook, min_3s_views_hold, min_qualified_videos_for_tier, breakeven_roas, target_roas, target_hook_rate_pct, target_hold_rate_pct, target_outbound_ctr_pct, target_win_rate_pct, target_avg_revisions, target_response_hours, target_creation_hours, target_revision_hours, w_creative_roas, w_creative_win_rate, w_creative_hook_rate, w_creative_hold_rate, w_creative_outbound_ctr, w_ops_creation_time, w_ops_revisions, w_ops_revision_time, w_ops_response_time, creative_weight, operations_weight, volume_weight, target_weekly_approved_videos, matrix_split_score, tier_excellent_score, tier_strong_score, editor_count_estimate, monthly_editor_spend, editor_spend_currency, formula_feedback, onboarding_completed_at, updated_at, updated_by";
 
 function sumIssue(row: EditableSettings, keys: readonly (keyof EditableSettings)[], label: string): FieldIssue[] {
   const total = keys.reduce((sum, key) => {

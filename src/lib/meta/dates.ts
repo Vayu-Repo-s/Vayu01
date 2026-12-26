@@ -28,47 +28,5 @@ export function addDays(isoDate: string, days: number): string {
   return date.toISOString().slice(0, 10);
 }
 
-export type InsightsSyncMode = "hot" | "backfill";
+/** Both days included. */
 export type DateRange = { since: string; until: string };
-
-/**
- * hot: today only. backfill: the attribution-settling window up to and
- * including today (Meta keeps restating recent days as conversions attribute).
- */
-export function insightsRange({
-  mode,
-  now,
-  timeZone,
-  settlingDays,
-}: {
-  mode: InsightsSyncMode;
-  now: Date;
-  timeZone: string | null;
-  settlingDays: number;
-}): DateRange {
-  const today = dateInTimeZone({ instant: now, timeZone });
-  switch (mode) {
-    case "hot":
-      return { since: today, until: today };
-    case "backfill":
-      return { since: addDays(today, -Math.max(settlingDays, 1)), until: today };
-    default: {
-      const unreachable: never = mode;
-      throw new Error(`Unknown sync mode: ${String(unreachable)}`);
-    }
-  }
-}
-
-/**
- * `range` cut into consecutive pieces of at most `days` days, newest first
- * (so today's numbers land first). A reversed range gives no pieces.
- */
-export function splitRange({ range, days }: { range: DateRange; days: number }): DateRange[] {
-  const step = Math.max(1, Math.floor(days));
-  const pieces: DateRange[] = [];
-  for (let until = range.until; until >= range.since; until = addDays(until, -step)) {
-    const since = addDays(until, -(step - 1));
-    pieces.push({ since: since < range.since ? range.since : since, until });
-  }
-  return pieces;
-}

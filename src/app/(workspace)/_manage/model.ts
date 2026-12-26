@@ -1,3 +1,4 @@
+import { syncDaysError } from "./sync-days";
 import { isBillingRequired, pausedWriteMessage } from "../_billing/refresh";
 import { z } from "zod";
 import type { EditorRole, LinkScope } from "@/lib/connect/ad-tree";
@@ -207,6 +208,7 @@ export function settingsPatch(data: FormData, original: Record<string, unknown>)
 }
 type Problem = { code?: string; message?: string; reason?: string; retry_at?: string; issues?: { path: string; message: string }[]; errors?: string[] };
 function formatIssue(issue: { path: string; message: string }) {
+  if (issue.path === "meta_sync_days") return syncDaysError;
   if (issue.path === "creative_weight+operations_weight+volume_weight") {
     return issue.message.replace(
       "creative_weight, operations_weight and volume_weight",
@@ -356,4 +358,18 @@ export function problem(
   const summary = details.slice(0, 6);
   if (details.length > 6) summary.push(`(+${details.length - 6} more)`);
   return [error?.message || "Request failed. Please try again.", ...summary].join(" ");
+}
+
+export function syncCoverage(
+  days: number | undefined,
+  account: { synced_days_count?: number; pending_backfill_days?: number; status: string },
+) {
+  const { synced_days_count: synced, pending_backfill_days: pending, status } = account;
+  if (!days || synced === undefined || pending === undefined) return null;
+  const progress = `Synced ${synced} of ${days} ${days === 1 ? "day" : "days"}`;
+  const remaining = pending > 0 && status !== "syncing";
+  return {
+    text: remaining ? `${progress} · ${pending} ${pending === 1 ? "day" : "days"} ready to sync` : progress,
+    continueSync: remaining && pending > 1 && synced > 0,
+  };
 }

@@ -185,6 +185,8 @@ describe("GET /api/meta/connections", () => {
         if (call.table === "workspace_members") return ok({ role: "admin" });
         if (call.table === "meta_connections") return ok([row(null), { ...row(SECRET_ID), id: 2 }]);
         if (call.table === "ads") return { data: null, error: null, count: 7 };
+        if (call.table === "workspace_settings") return ok({ meta_sync_days: 30, purchase_action_type: "omni_purchase" });
+        if (call.table === "meta_synced_days") return { data: null, error: null, count: 7 };
         return ok([]);
       },
     });
@@ -199,14 +201,18 @@ describe("GET /api/meta/connections", () => {
           capabilities: CSV_ONLY_CAPABILITIES,
           pending_hydration_count: 0,
           last_hydration_note: null,
+          pending_backfill_days: 0,
+          synced_days_count: 0,
         }),
-        expect.objectContaining({ id: 2, has_token: true, mode: "api", capabilities: API_CAPABILITIES, pending_hydration_count: 7 }),
+        expect.objectContaining({ id: 2, has_token: true, mode: "api", capabilities: API_CAPABILITIES, pending_hydration_count: 7, pending_backfill_days: 23, synced_days_count: 7 }),
       ],
+      meta_sync_days: 30,
       zernio_enabled: false,
       zernio_pending_removal: false,
     });
     expect(JSON.stringify(body)).not.toContain(SECRET_ID);
     expect(state.user.calls.filter((c) => c.table === "ads")).toHaveLength(1);
+    expect(state.user.calls.filter((c) => c.table === "meta_synced_days")).toHaveLength(1);
   });
 });
 
@@ -264,7 +270,7 @@ describe("POST /api/meta/import-csv", () => {
         }
         if (call.table === "campaigns") return ok([{ id: 11, meta_campaign_id: "111" }]);
         if (call.table === "ad_sets") return ok([{ id: 22, meta_adset_id: "222" }]);
-        if (call.table === "ads") return ok([{ id: 33, meta_ad_id: "333" }]);
+        if (call.table === "ads") return ok([{ id: 33, meta_ad_id: "333" }, { id: 34, meta_ad_id: "334" }]);
         return ok(null);
       },
     });
@@ -299,6 +305,27 @@ describe("POST /api/meta/import-csv", () => {
         { method: "in", args: [column, [id]] },
       ]);
     }
+  });
+
+  it("makes the file's days count as not read from Meta, once each, before it saves their numbers", async () => {
+    const second = "2026-12-01,111,Camp,222,Set,334,Ad 2,5.00,50";
+    const third = "2026-12-02,111,Camp,222,Set,333,Ad,1.00,10";
+    expect((await importInto({ csv: [CSV, third, second].join("\n") })).status).toBe(200);
+    const calls = state.admin?.calls ?? [];
+    const ledger = calls.filter((c) => c.table === "meta_synced_days");
+    expect(ledger.map((c) => [c.op, c.filters])).toEqual([
+      [
+        "delete",
+        [
+          { method: "eq", args: ["workspace_id", 10] },
+          { method: "eq", args: ["connection_id", 1] },
+          { method: "in", args: ["metric_date", ["2026-12-01", "2026-12-02"]] },
+        ],
+      ],
+    ]);
+    expect(calls.findIndex((c) => c.table === "meta_synced_days")).toBeLessThan(
+      calls.findIndex((c) => c.table === "ad_daily_metrics"),
+    );
   });
 
   it("re-imports ads already saved under the same parents", async () => {
@@ -381,7 +408,7 @@ describe("POST /api/meta/import-csv", () => {
     });
     expect(JSON.stringify(body)).not.toMatch(/nothing was (imported|saved)|rolled back|cannot change|ad_parent_immutable/i);
     // Stops at the refused step: no metrics and no broadcast after it.
-    expect(state.admin?.calls.map((c) => c.table)).toEqual(written);
+    expect(state.admin?.calls.map((c) => c.table)).toEqual(["meta_synced_days", ...written]);
   });
 
   it("keeps the generic 500 for any other failure while saving", async () => {

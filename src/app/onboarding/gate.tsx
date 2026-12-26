@@ -30,7 +30,7 @@ export async function OnboardingGate() {
     const { data: openRows, error } = await supabase
       .from("workspace_settings")
       .select(
-        "workspace_id, editor_count_estimate, monthly_editor_spend, editor_spend_currency, target_roas, breakeven_roas, target_hook_rate_pct, target_hold_rate_pct, formula_feedback",
+        "workspace_id, editor_count_estimate, monthly_editor_spend, editor_spend_currency, target_roas, breakeven_roas, target_hook_rate_pct, target_hold_rate_pct, formula_feedback, meta_sync_days",
       )
       .in("workspace_id", managerWorkspaceIds)
       .is("onboarding_completed_at", null)
@@ -48,6 +48,7 @@ export async function OnboardingGate() {
       breakeven_roas: openRow.breakeven_roas ?? DEFAULT_ONBOARDING_TARGETS.breakeven_roas,
       target_hook_rate_pct: openRow.target_hook_rate_pct ?? DEFAULT_ONBOARDING_TARGETS.target_hook_rate_pct,
       target_hold_rate_pct: openRow.target_hold_rate_pct ?? DEFAULT_ONBOARDING_TARGETS.target_hold_rate_pct,
+      meta_sync_days: openRow.meta_sync_days ?? 7,
       formula_feedback: openRow.formula_feedback,
     };
 

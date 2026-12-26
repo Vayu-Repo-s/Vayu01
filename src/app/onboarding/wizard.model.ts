@@ -1,5 +1,6 @@
 import { safeZernioRedirectUrl } from "@/app/(workspace)/_manage/zernio";
 import { FORMULA_FEEDBACK_MAX } from "@/lib/workspaces/settings";
+import { validSyncDays, syncDaysError } from "@/app/(workspace)/_manage/sync-days";
 import type { OnboardingDraft } from "./onboarding.types";
 
 export {
@@ -175,9 +176,11 @@ export async function patchOnboardingSettings(
 
 export async function completeOnboarding(
   workspaceId: number,
+  days: number,
   signal: AbortSignal,
 ): Promise<{ kind: "ok" } | { kind: "error"; message: string }> {
-  return patchOnboardingSettings(workspaceId, { onboarding_completed_at: new Date().toISOString() }, signal);
+  if (!validSyncDays(days)) return { kind: "error", message: syncDaysError };
+  return patchOnboardingSettings(workspaceId, { meta_sync_days: days, onboarding_completed_at: new Date().toISOString() }, signal);
 }
 
 export async function fetchOnboardingZernioEnabled(

@@ -469,6 +469,7 @@ describe("workspace settings", () => {
     purchase_action_type: "omni_purchase",
     attribution_setting: "unified_adset",
     attribution_settling_days: 7,
+    meta_sync_days: 7,
     win_unit_mode: "unique_video_id",
     win_rule: "roas",
     target_cpa: null,

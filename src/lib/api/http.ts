@@ -181,7 +181,7 @@ function parseBody<T>(body: unknown, schema: z.ZodType<T>): BodyResult<T> {
 export async function findManageableConnection(supabase: UserClient, connectionId: number, workspaceId?: number) {
   const query = supabase
     .from("meta_connections")
-    .select("id, workspace_id, ad_account_id, currency, status, provider")
+    .select("id, workspace_id, ad_account_id, currency, timezone_name, status, provider")
     .eq("id", connectionId);
   const { data, error } = await (workspaceId === undefined ? query : query.eq("workspace_id", workspaceId)).maybeSingle();
   if (error) return { kind: "error" as const, response: apiError("server_error", "Could not load the connection.") };

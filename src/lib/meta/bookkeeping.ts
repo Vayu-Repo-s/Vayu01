@@ -24,7 +24,7 @@ export class BookkeepingError extends Error {
 }
 
 /** Logs the database error and throws the fixed message. */
-function failWrite(message: string, error: DatabaseError): never {
+export function failWrite(message: string, error: DatabaseError): never {
   logDatabaseError({ step: message, error });
   throw new BookkeepingError(`${message}.`);
 }
@@ -73,6 +73,7 @@ export async function finishRun({
   rowsUpserted,
   error,
   usage,
+  dateFrom,
   now = new Date(),
 }: {
   db: Db;
@@ -81,6 +82,8 @@ export async function finishRun({
   rowsUpserted: number;
   error: string | null;
   usage: MetaUsage | null;
+  /** The oldest day read, when the run stopped before the range it started with. */
+  dateFrom?: string;
   now?: Date;
 }): Promise<void> {
   const { data, error: dbError } = await db
@@ -91,6 +94,7 @@ export async function finishRun({
       error: error === null ? null : shortError(error),
       usage_headers: toJson(usage),
       finished_at: now.toISOString(),
+      ...(dateFrom === undefined ? {} : { date_from: dateFrom }),
     })
     .eq("id", runId)
     .select("id");

@@ -22,6 +22,16 @@ describe("evaluateManualSync", () => {
     expect(evaluateManualSync({ state: state({ lastManualSyncAt: ago(MANUAL_SYNC_COOLDOWN_MS) }), now }).kind).toBe("allowed");
   });
 
+  it("skips only the cooldown while days are missing, and not after a failed sync", () => {
+    const recent = { lastManualSyncAt: ago(60_000) };
+    const decide = (over: Partial<SyncGateState>) => evaluateManualSync({ state: state({ ...recent, ...over }), now, daysMissing: true }).kind;
+    expect(decide({})).toBe("allowed");
+    expect(decide({ nextSyncAllowedAt: new Date(now.getTime() + 60_000) })).toBe("throttled");
+    expect(decide({ status: "syncing", updatedAt: ago(60_000) })).toBe("in_progress");
+    expect(decide({ status: "error" })).toBe("cooldown");
+    expect(decide({ status: "error", lastManualSyncAt: ago(MANUAL_SYNC_COOLDOWN_MS) })).toBe("allowed");
+  });
+
   it("respects Meta backoff", () => {
     const retryAt = new Date(now.getTime() + 10 * 60_000);
     expect(evaluateManualSync({ state: state({ status: "delayed", nextSyncAllowedAt: retryAt }), now })).toEqual({ kind: "throttled", retryAt });

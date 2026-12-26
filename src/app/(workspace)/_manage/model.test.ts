@@ -17,6 +17,7 @@ import {
   problem,
   retryWaitSeconds,
   syncBannerStale,
+  syncCoverage,
   updatedWorkspaceId,
   waitLabel,
   workspaceIdFromBase,
@@ -455,4 +456,24 @@ it("surfaces actionable CSV-only conflicts and validation errors without leaking
   await expect(api("/api/meta/sync", "POST", { connection_id: 1, workspace_id: 7 })).rejects.toThrow(
     "This ad account is CSV-only. Import a CSV, or add an access token to use the Meta API.",
   );
+});
+
+it("patches only changed history and describes invalid windows", () => {
+  const original = { meta_sync_days: 7 };
+  expect(settingsPatch(form({ meta_sync_days: "7" }), original)).toEqual({});
+  expect(settingsPatch(form({ meta_sync_days: "365" }), original)).toEqual({ meta_sync_days: 365 });
+  expect(problem(422, { issues: [{ path: "meta_sync_days", message: "invalid" }] })).toContain("1 to 365");
+});
+
+it("offers continuation for partial history and keeps daily updates neutral", () => {
+  const account = { synced_days_count: 7, pending_backfill_days: 23, status: "ok" };
+  expect(syncCoverage(undefined, account)).toBeNull();
+  expect(syncCoverage(30, account)).toEqual({
+    text: "Synced 7 of 30 days · 23 days ready to sync", continueSync: true,
+  });
+  expect(syncCoverage(30, { ...account, status: "syncing" })?.continueSync).toBe(false);
+  expect(syncCoverage(8, { ...account, pending_backfill_days: 1 })).toEqual({
+    text: "Synced 7 of 8 days · 1 day ready to sync", continueSync: false,
+  });
+  expect(syncCoverage(7, { ...account, pending_backfill_days: 0 })?.text).toBe("Synced 7 of 7 days");
 });

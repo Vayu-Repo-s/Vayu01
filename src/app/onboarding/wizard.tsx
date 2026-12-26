@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { AccessCard, SignOut } from "@/components/access";
+import { validSyncDays } from "@/app/(workspace)/_manage/sync-days";
+import { SyncWindow } from "@/app/(workspace)/_manage/sync-window";
 import { NativeSelect } from "@/app/(workspace)/_manage/native-select";
 import { Button } from "@/components/ui/button";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -95,6 +97,7 @@ export function OnboardingWizard({
   const [monthlySpend, setMonthlySpend] = useState(
     initialDraft.monthly_editor_spend !== null ? String(initialDraft.monthly_editor_spend) : "",
   );
+  const [syncDays, setSyncDays] = useState(initialDraft.meta_sync_days);
   const [currency, setCurrency] = useState(initialDraft.editor_spend_currency ?? "USD");
 
   // Step 3 state
@@ -273,7 +276,7 @@ export function OnboardingWizard({
     setPending(true);
     setPendingAction(destination);
 
-    const completed = await completeOnboarding(workspaceId, active.signal);
+    const completed = await completeOnboarding(workspaceId, syncDays, active.signal);
     if (active.signal.aborted) return;
     if (completed.kind === "error") {
       active.finish();
@@ -654,6 +657,7 @@ export function OnboardingWizard({
 
       {step === 4 && (
         <div className="flex flex-col gap-3">
+          <SyncWindow initialDays={syncDays} disabled={pending} onChange={setSyncDays} />
           {error && (
             <p role="alert" className="text-sm text-destructive">
               {error}
@@ -662,7 +666,7 @@ export function OnboardingWizard({
           {zernioEnabled && (
             <Button
               type="button"
-              disabled={pending}
+              disabled={pending || !validSyncDays(syncDays)}
               className="gap-2"
               onClick={() => void handleFinish("meta")}
             >
@@ -673,7 +677,7 @@ export function OnboardingWizard({
           <Button
             type="button"
             variant={zernioEnabled ? "outline" : "default"}
-            disabled={pending}
+            disabled={pending || !validSyncDays(syncDays)}
             onClick={() => void handleFinish("csv")}
           >
             {pendingAction === "csv" ? "Opening Settings…" : "Upload CSV"}
@@ -681,7 +685,7 @@ export function OnboardingWizard({
           <Button
             type="button"
             variant="ghost"
-            disabled={pending}
+            disabled={pending || !validSyncDays(syncDays)}
             onClick={() => void handleFinish("skip")}
           >
             {pendingAction === "skip" ? "Opening workspace…" : "Skip for now"}

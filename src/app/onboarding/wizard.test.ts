@@ -153,7 +153,7 @@ describe("onboarding wizard model", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     await expect(patchOnboardingSettings(7, { target_roas: 3 }, signal)).resolves.toEqual({ kind: "ok" });
-    await expect(completeOnboarding(7, signal)).resolves.toEqual({ kind: "ok" });
+    await expect(completeOnboarding(7, 30, signal)).resolves.toEqual({ kind: "ok" });
     await expect(fetchOnboardingZernioEnabled(7, signal)).resolves.toBe(true);
     await expect(startOnboardingZernioConnect(7, signal)).resolves.toEqual({
       kind: "ok",
@@ -193,6 +193,11 @@ describe("OnboardingWizard markup", () => {
       }),
     );
     expect(html).toContain("Step 4 of 4");
+    expect(html).toContain("Meta sync history");
+    expect(html).toContain('name="meta_sync_days" value="7"');
+    for (const label of ["Last 7 days", "Last 30 days", "Last 90 days", "Custom"]) {
+      expect(html).toContain(label);
+    }
     expect(html).toContain("Upload CSV");
     expect(html).toContain("Skip for now");
     const source = readFileSync(new URL("./wizard.tsx", import.meta.url), "utf8");
@@ -224,4 +229,22 @@ describe("OnboardingWizard markup", () => {
     expect(unavailable).toContain("Dismiss");
     expect(unavailable).toContain("3-day free trial");
   });
+});
+
+it("saves the history window with completion and refuses invalid days before sending", async () => {
+  const send = vi.fn().mockResolvedValue(Response.json({}));
+  vi.stubGlobal("fetch", send);
+  const signal = new AbortController().signal;
+  for (const days of [0, 366, 2.5, NaN]) {
+    expect(await completeOnboarding(7, days, signal)).toMatchObject({ kind: "error" });
+  }
+  expect(send).not.toHaveBeenCalled();
+  for (const days of [1, 90, 365]) {
+    send.mockResolvedValueOnce(Response.json({}));
+    await completeOnboarding(7, days, signal);
+    expect(JSON.parse(send.mock.lastCall?.[1].body)).toEqual({
+      onboarding_completed_at: expect.any(String),
+      meta_sync_days: days,
+    });
+  }
 });

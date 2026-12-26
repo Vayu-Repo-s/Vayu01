@@ -52,7 +52,7 @@ function database(override?: (call: FakeCall) => FakeResult | undefined) {
       if (call.op === "rpc") return ok("a-pasted-token");
       if (call.table === "meta_connections" && call.op === "select") return ok(CONNECTION);
       if (call.table === "workspace_zernio") return ok(LOGIN);
-      if (call.table === "workspace_settings") return ok({ purchase_action_type: "omni_purchase", attribution_settling_days: 7 });
+      if (call.table === "workspace_settings") return ok({ purchase_action_type: "omni_purchase", attribution_settling_days: 7, meta_sync_days: 7 });
       if (call.table === "sync_runs" && call.op === "insert") return ok({ id: 77 });
       if (call.table === "campaigns" && call.op === "upsert") return ok([{ id: 1, meta_campaign_id: "111" }]);
       if (call.table === "ad_sets" && call.op === "upsert") return ok([{ id: 2, meta_adset_id: "222" }]);
@@ -127,6 +127,25 @@ describe("a sync through Connect Meta", () => {
       kind: "ok",
       hydration: { kind: "complete", counts: { hydrated: 1, videoLengths: 1, remaining: 0 } },
     });
+  });
+
+  it("also reads the metadata of an ad delivered only on days it already has", async () => {
+    const stored = {
+      id: 7, meta_ad_id: "777", campaign_id: 1, ad_set_id: 2, name: "Ad 777", status: null, effective_status: null,
+      creative_id: null, video_id: null, thumbnail_url: null, meta_created_at: null, video_length_sec: null,
+    };
+    const fake = database((c) => {
+      if (c.table !== "ads" || c.op !== "select") return undefined;
+      if (c.columns?.includes("ad_daily_metrics!inner")) return ok([{ meta_ad_id: "777" }]);
+      const asked = c.filters.find((f) => f.method === "in")?.args[1];
+      return c.columns?.startsWith("id, meta_ad_id, campaign_id") && Array.isArray(asked) && asked.includes("777") ? ok([stored]) : undefined;
+    });
+    const api = zernio((c) => {
+      if (c.path === "/ads/insights") return { body: { data: [], paging: {} } };
+      if (c.path === "/ads") return { body: { ads: [{ platformAdId: "777", platformCreatedAt: "2026-12-01T00:00:00Z", creative: { creativeId: "9" } }] } };
+      return undefined;
+    });
+    await expect(sync({ fake, api, includeTree: true })).resolves.toMatchObject({ kind: "ok", hydration: { counts: { candidates: 1, hydrated: 1 } } });
   });
 
   it.each([

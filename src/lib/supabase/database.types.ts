@@ -1063,6 +1063,39 @@ export type Database = {
           },
         ]
       }
+      meta_synced_days: {
+        Row: {
+          connection_id: number
+          metric_date: string
+          purchase_action_type: string
+          synced_at: string
+          workspace_id: number
+        }
+        ComputedFields: never
+        Insert: {
+          connection_id: number
+          metric_date: string
+          purchase_action_type: string
+          synced_at?: string
+          workspace_id: number
+        }
+        Update: {
+          connection_id?: number
+          metric_date?: string
+          purchase_action_type?: string
+          synced_at?: string
+          workspace_id?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "meta_synced_days_connection_id_workspace_id_fkey"
+            columns: ["connection_id", "workspace_id"]
+            isOneToOne: false
+            referencedRelation: "meta_connections"
+            referencedColumns: ["id", "workspace_id"]
+          },
+        ]
+      }
       products: {
         Row: {
           breakeven_roas: number | null
@@ -1416,6 +1449,7 @@ export type Database = {
           editor_spend_currency: string | null
           formula_feedback: string | null
           matrix_split_score: number
+          meta_sync_days: number
           min_3s_views_hold: number
           min_impressions_hook: number
           min_purchases_for_win: number | null
@@ -1464,6 +1498,7 @@ export type Database = {
           editor_spend_currency?: string | null
           formula_feedback?: string | null
           matrix_split_score?: number
+          meta_sync_days?: number
           min_3s_views_hold?: number
           min_impressions_hook?: number
           min_purchases_for_win?: number | null
@@ -1511,6 +1546,7 @@ export type Database = {
           editor_spend_currency?: string | null
           formula_feedback?: string | null
           matrix_split_score?: number
+          meta_sync_days?: number
           min_3s_views_hold?: number
           min_impressions_hook?: number
           min_purchases_for_win?: number | null

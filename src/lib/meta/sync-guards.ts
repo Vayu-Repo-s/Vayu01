@@ -23,14 +23,26 @@ export type SyncGateDecision =
   | { kind: "throttled"; retryAt: Date }
   | { kind: "in_progress" };
 
-export function evaluateManualSync({ state, now }: { state: SyncGateState; now: Date }): SyncGateDecision {
+export function evaluateManualSync({
+  state,
+  now,
+  daysMissing = false,
+}: {
+  state: SyncGateState;
+  now: Date;
+  /** Days of the sync window were never read: the next run may start at once, unless the last one failed. */
+  daysMissing?: boolean;
+}): SyncGateDecision {
   if (state.status === "syncing" && now.getTime() - state.updatedAt.getTime() < STALE_SYNC_MS) {
     return { kind: "in_progress" };
   }
   if (state.nextSyncAllowedAt !== null && state.nextSyncAllowedAt.getTime() > now.getTime()) {
     return { kind: "throttled", retryAt: state.nextSyncAllowedAt };
   }
-  if (state.lastManualSyncAt !== null) {
+  // After a failure (an expired token, say) the wait stays, so repeated clicks
+  // don't keep calling Meta.
+  const skipCooldown = daysMissing && state.status !== "error";
+  if (!skipCooldown && state.lastManualSyncAt !== null) {
     const retryAt = new Date(state.lastManualSyncAt.getTime() + MANUAL_SYNC_COOLDOWN_MS);
     if (retryAt.getTime() > now.getTime()) return { kind: "cooldown", retryAt };
   }
