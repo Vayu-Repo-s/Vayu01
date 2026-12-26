@@ -311,7 +311,7 @@ export function OnboardingWizard({
   return (
     <AccessCard title={headerCopy.title} description={headerCopy.description}>
       <div className="mb-6 flex flex-col gap-2" aria-label={`Step ${step} of 4`}>
-        <div className="flex items-center justify-between text-xs font-medium text-[#66625e]">
+        <div className="flex items-center justify-between text-xs font-medium text-muted-foreground">
           <span>Step {step} of 4</span>
           {step > 1 && (
             <span>
@@ -325,7 +325,7 @@ export function OnboardingWizard({
               key={index}
               className={
                 "h-1 rounded-full transition-colors " +
-                (index <= step ? "bg-primary" : "bg-[#d6c5b3]/70")
+                (index <= step ? "bg-chart-1" : "bg-input/70")
               }
             />
           ))}
@@ -337,7 +337,7 @@ export function OnboardingWizard({
           {promoOffer.kind === "available" && (
             <div
               role="status"
-              className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#d6c5b3] bg-[#fffaf4] px-3.5 py-2.5 text-xs text-foreground"
+              className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-input bg-card px-3.5 py-2.5 text-xs text-foreground"
             >
               <span className="min-w-0 wrap-anywhere">
                 <strong className="font-semibold">{formatPromoDuration(promoOffer.freeDays)} applied</strong>
@@ -347,7 +347,7 @@ export function OnboardingWizard({
                 type="button"
                 disabled={pending || clearingPromo}
                 onClick={() => void handleClearPromo()}
-                className="shrink-0 font-medium text-[#66625e] underline underline-offset-2 hover:text-foreground disabled:opacity-50"
+                className="shrink-0 font-medium text-muted-foreground underline underline-offset-2 hover:text-foreground disabled:opacity-50"
               >
                 {clearingPromo ? "Removing…" : "Remove"}
               </button>
@@ -356,7 +356,7 @@ export function OnboardingWizard({
           {promoOffer.kind === "unavailable" && (
             <div
               role="status"
-              className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#d6c5b3] bg-[#fffaf4] px-3.5 py-2.5 text-xs text-foreground"
+              className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-input bg-card px-3.5 py-2.5 text-xs text-foreground"
             >
               <span className="min-w-0 wrap-anywhere">
                 {promoUnavailableCopy(promoOffer.reason)} Dismiss to continue with the standard 3-day free trial.
@@ -365,7 +365,7 @@ export function OnboardingWizard({
                 type="button"
                 disabled={pending || clearingPromo}
                 onClick={() => void handleClearPromo()}
-                className="shrink-0 font-medium text-[#66625e] underline underline-offset-2 hover:text-foreground disabled:opacity-50"
+                className="shrink-0 font-medium text-muted-foreground underline underline-offset-2 hover:text-foreground disabled:opacity-50"
               >
                 {clearingPromo ? "Dismissing…" : "Dismiss"}
               </button>
@@ -374,7 +374,7 @@ export function OnboardingWizard({
           {(promoOffer.kind === "throttled" || promoOffer.kind === "error") && (
             <div
               role="status"
-              className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#d6c5b3] bg-[#fffaf4] px-3.5 py-2.5 text-xs text-foreground"
+              className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-input bg-card px-3.5 py-2.5 text-xs text-foreground"
             >
               <span className="min-w-0 wrap-anywhere">
                 {promoOffer.kind === "throttled"
@@ -385,7 +385,7 @@ export function OnboardingWizard({
                 type="button"
                 disabled={pending || clearingPromo}
                 onClick={() => void handleClearPromo()}
-                className="shrink-0 font-medium text-[#66625e] underline underline-offset-2 hover:text-foreground disabled:opacity-50"
+                className="shrink-0 font-medium text-muted-foreground underline underline-offset-2 hover:text-foreground disabled:opacity-50"
               >
                 {clearingPromo ? "Dismissing…" : "Dismiss"}
               </button>
@@ -466,7 +466,7 @@ export function OnboardingWizard({
                   onChange={(event) => setCurrency(event.target.value)}
                   disabled={pending}
                   wrapperClassName="w-full"
-                  className="h-[3.25rem] w-full rounded-md border border-[#d6c5b3] bg-[#fffaf4] pl-3 text-sm font-medium text-foreground focus-visible:border-ring focus-visible:outline-none"
+                  className="h-[3.25rem] w-full rounded-md border border-input bg-card pl-3 text-sm font-medium text-foreground focus-visible:border-ring focus-visible:outline-none"
                 >
                   {currencyOptions.map((code) => (
                     <option key={code} value={code}>
@@ -475,7 +475,7 @@ export function OnboardingWizard({
                   ))}
                 </NativeSelect>
               </div>
-              <p className="mt-1 text-xs text-[#66625e]">
+              <p className="mt-1 text-xs text-muted-foreground">
                 Private to Owners and Admins. Editors never see spend numbers.
               </p>
             </Field>
@@ -553,9 +553,9 @@ export function OnboardingWizard({
               </Field>
             </div>
 
-            <div className="rounded-lg border border-[#d6c5b3] bg-[#fffaf4] p-3.5 text-xs text-foreground">
+            <div className="rounded-lg border border-input bg-card p-3.5 text-xs text-foreground">
               <p className="font-semibold">How Vayu calculates rates</p>
-              <ul className="mt-1.5 space-y-1 text-[#66625e]">
+              <ul className="mt-1.5 space-y-1 text-muted-foreground">
                 <li>
                   <strong className="font-medium text-foreground">Hook Rate</strong> = 3s views &divide; Impressions
                 </li>
@@ -569,7 +569,7 @@ export function OnboardingWizard({
               <legend className="text-sm font-medium text-foreground">
                 Are these the formulas your team uses?
               </legend>
-              <label className="flex cursor-pointer items-center gap-2.5 rounded-md border border-[#d6c5b3] bg-[#fffaf4] px-3 py-2.5 text-sm">
+              <label className="flex cursor-pointer items-center gap-2.5 rounded-md border border-input bg-card px-3 py-2.5 text-sm">
                 <input
                   type="radio"
                   name="formula_match"
@@ -579,7 +579,7 @@ export function OnboardingWizard({
                 />
                 <span>Yes, that&apos;s what we use</span>
               </label>
-              <label className="flex cursor-pointer items-center gap-2.5 rounded-md border border-[#d6c5b3] bg-[#fffaf4] px-3 py-2.5 text-sm">
+              <label className="flex cursor-pointer items-center gap-2.5 rounded-md border border-input bg-card px-3 py-2.5 text-sm">
                 <input
                   type="radio"
                   name="formula_match"
@@ -605,9 +605,9 @@ export function OnboardingWizard({
                   onChange={(event) => setFormulaFeedback(event.target.value)}
                   disabled={pending}
                   placeholder="e.g. We measure Hold Rate as ThruPlays / Impressions"
-                  className="w-full rounded-md border border-[#d6c5b3] bg-[#fffaf4] px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-none"
+                  className="w-full rounded-md border border-input bg-card px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-none"
                 />
-                <div className="mt-1 flex items-center justify-between gap-2 text-xs text-[#66625e]">
+                <div className="mt-1 flex items-center justify-between gap-2 text-xs text-muted-foreground">
                   <span>Saved as product feedback — does not change Vayu&apos;s calculations yet.</span>
                   <span className="shrink-0 tabular-nums">
                     {feedbackLength}/{FORMULA_FEEDBACK_MAX}

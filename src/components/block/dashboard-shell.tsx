@@ -781,6 +781,7 @@ export function DashboardShell({
           </aside>
 
           <section
+            data-slot="dashboard-canvas"
             aria-labelledby={titleId}
             inert={isDrawerOpen}
             className={cn(

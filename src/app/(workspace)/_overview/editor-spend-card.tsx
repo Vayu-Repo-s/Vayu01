@@ -68,7 +68,7 @@ export function EditorSpendCard({ summary }: { summary: EditorSpendSummary }) {
 
   return (
     <section
-      className="card enter mt-2.5"
+      className="card enter mt-2.5 p-4"
       style={{ "--i": 2.8 }}
       aria-label="Editor spend and cost per winning ad"
     >

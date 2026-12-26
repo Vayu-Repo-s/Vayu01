@@ -88,7 +88,7 @@ function AvatarBadge({
     .join("")
     .toUpperCase();
   return (
-    <span className="relative grid size-12 shrink-0 place-items-center overflow-hidden rounded-full bg-sidebar-accent font-medium text-primary">
+    <span className="relative grid size-12 shrink-0 place-items-center overflow-hidden rounded-full bg-primary font-medium text-primary-foreground">
       {initials || "E"}
       {safeUrl && (
         // Avatars may be external HTTPS links or authenticated same-workspace paths.
@@ -112,7 +112,7 @@ function AvatarBadge({
 function VideoThumbnail({ url }: { url: string | null }) {
   const safeUrl = url && isHttpsUrl(url) ? url : null;
   return (
-    <span className="relative grid h-24 w-16 shrink-0 place-items-center overflow-hidden rounded-lg bg-sidebar-accent text-primary">
+    <span className="relative grid h-24 w-16 shrink-0 place-items-center overflow-hidden rounded-lg bg-primary text-primary-foreground">
       <Film aria-hidden />
       {safeUrl && (
         // External thumbnails are short-lived and served by arbitrary ad accounts.

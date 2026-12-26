@@ -202,7 +202,7 @@ export function WorkspaceChooser({
                   disabled={openingId !== null}
                   aria-busy={isOpening || undefined}
                   onClick={() => void handleSelect(workspace)}
-                  className="flex min-h-14 w-full min-w-0 cursor-pointer items-center justify-between gap-3 rounded-xl border border-[#d6c5b3] bg-[#fffaf4] px-4 py-3 text-left text-foreground outline-none transition-colors hover:border-[#b8a590] hover:bg-white focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
+                  className="flex min-h-14 w-full min-w-0 cursor-pointer items-center justify-between gap-3 rounded-xl border border-input bg-card px-4 py-3 text-left text-foreground outline-none transition-colors hover:border-muted-foreground hover:bg-white focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   <span className="min-w-0 flex-1 text-sm font-medium leading-snug wrap-anywhere">
                     {workspace.name}
@@ -214,7 +214,7 @@ export function WorkspaceChooser({
                   ) : (
                     <Badge
                       variant="outline"
-                      className="shrink-0 border-[#d6c5b3] bg-[#f9efe3] text-[#4b4743]"
+                      className="shrink-0 border-input bg-background text-foreground/80"
                     >
                       {roleLabel}
                     </Badge>

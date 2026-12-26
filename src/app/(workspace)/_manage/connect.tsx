@@ -611,8 +611,8 @@ export function Connect({ base, role }: { base: string; role?: WorkspaceRole }) 
                           )}
 
                           {body ? (
-                            <div className="ml-6 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-sidebar-accent px-3 py-2 text-xs">
-                              <span className="font-medium text-sidebar-accent-foreground">
+                            <div className="ml-6 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted px-3 py-2 text-xs">
+                              <span className="font-medium text-foreground">
                                 Suggested · {describe(body)}
                               </span>
                               <Button size="sm" disabled={action.busy} onClick={() => save(body)}>

@@ -484,7 +484,7 @@ function OverviewBody({
               </h2>
               <ul className="legend" aria-label="Series">
                 <li>
-                  <i style={{ "--c": "#f8532e" }} aria-hidden="true" />
+                  <i style={{ "--c": "var(--chart-1)" }} aria-hidden="true" />
                   Revenue
                 </li>
                 <li>
@@ -1104,7 +1104,7 @@ function CreativesGallery({
             return (
               <article key={unit.unitKey} className="vayu-creative-card">
                 <div className="vayu-creative-thumb">
-                  <div className="absolute inset-0 grid place-items-center text-[#5c3d2e]/30">
+                  <div className="absolute inset-0 grid place-items-center text-foreground/30">
                     <Film className="size-7" aria-hidden />
                   </div>
                   {unit.thumbnailUrl && (

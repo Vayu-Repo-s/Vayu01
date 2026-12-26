@@ -51,7 +51,7 @@ export function Invitation({ email }: { email: string | null }) {
     return (
       <AccessCard
         eyebrow={
-          <span className="inline-flex size-11 items-center justify-center rounded-2xl border border-[#d6c5b3] bg-[#fffaf4] text-[#66625e]">
+          <span className="inline-flex size-11 items-center justify-center rounded-2xl border border-input bg-card text-muted-foreground">
             <Users className="size-5" aria-hidden="true" />
           </span>
         }
@@ -114,9 +114,9 @@ export function Invitation({ email }: { email: string | null }) {
         </Button>
       ) : (
         <div className="flex flex-col gap-4">
-          <div className="flex items-center justify-between gap-3 rounded-xl border border-[#d6c5b3] bg-[#fffaf4] px-4 py-3">
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-input bg-card px-4 py-3">
             <div className="min-w-0">
-              <p className="text-[11px] font-medium text-[#66625e]">Signed in as</p>
+              <p className="text-[11px] font-medium text-muted-foreground">Signed in as</p>
               <p className="truncate text-sm font-medium text-foreground">{email}</p>
             </div>
             <SignOut next="/invite" />

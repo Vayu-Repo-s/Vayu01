@@ -3,23 +3,23 @@
 .obsidian-dashboard-shell,
 .obsidian-dashboard-shell-layer {
   --obsidian-dashboard-shell-background: #141414;
-  --obsidian-dashboard-shell-canvas: #f9efe3;
+  --obsidian-dashboard-shell-canvas: var(--background);
   --obsidian-dashboard-shell-sidebar: #141414;
   --obsidian-dashboard-shell-panel: #141414;
-  --obsidian-dashboard-shell-control: #fffaf4;
-  --obsidian-dashboard-shell-muted: rgb(42 29 18 / 0.06);
-  --obsidian-dashboard-shell-muted-hover: rgb(42 29 18 / 0.1);
-  --obsidian-dashboard-shell-active-pill: #fffaf4;
-  --obsidian-dashboard-shell-border: rgb(42 29 18 / 0.09);
-  --obsidian-dashboard-shell-border-strong: rgb(42 29 18 / 0.15);
-  --obsidian-dashboard-shell-foreground: #1a1715;
-  --obsidian-dashboard-shell-text-muted: #5a4f46;
-  --obsidian-dashboard-shell-text-subtle: #786b60;
+  --obsidian-dashboard-shell-control: var(--card);
+  --obsidian-dashboard-shell-muted: var(--muted);
+  --obsidian-dashboard-shell-muted-hover: var(--border);
+  --obsidian-dashboard-shell-active-pill: var(--card);
+  --obsidian-dashboard-shell-border: var(--border);
+  --obsidian-dashboard-shell-border-strong: var(--input);
+  --obsidian-dashboard-shell-foreground: var(--foreground);
+  --obsidian-dashboard-shell-text-muted: #54524f;
+  --obsidian-dashboard-shell-text-subtle: var(--muted-foreground);
   /* Duotone icons draw their second layer at 30% of this color, so one dark value gives black and grey. */
-  --obsidian-dashboard-shell-icon: #1a1715;
-  --obsidian-dashboard-shell-hover: rgb(42 29 18 / 0.05);
-  --obsidian-dashboard-shell-accent: #f8532e;
-  --obsidian-dashboard-shell-accent-hover: #df4320;
+  --obsidian-dashboard-shell-icon: var(--foreground);
+  --obsidian-dashboard-shell-hover: var(--secondary);
+  --obsidian-dashboard-shell-accent: var(--primary);
+  --obsidian-dashboard-shell-accent-hover: #303030;
   --obsidian-dashboard-shell-accent-foreground: #ffffff;
   --obsidian-dashboard-shell-success: #16a34a;
   --obsidian-dashboard-shell-warning: #d97706;
@@ -27,18 +27,24 @@
   /* Filled red buttons keep white text readable in both themes. */
   --obsidian-dashboard-shell-danger-solid: #dc2626;
   --obsidian-dashboard-shell-danger-solid-hover: #c81e1e;
-  --obsidian-dashboard-shell-ring: #f8532e;
-  --obsidian-dashboard-shell-control-shadow: 0 0 0 1px rgb(42 29 18 / 0.09), 0 1px 2px rgb(42 29 18 / 0.06);
-  --obsidian-dashboard-shell-accent-shadow: 0 2px 4px rgb(248 83 46 / 0.28), 0 0 0 1px #df4320, inset 0 4px 6px rgb(255 255 255 / 0.2),
-    inset 0 0 0 1px rgb(255 255 255 / 0.15), inset 0 -8px 14px rgb(0 0 0 / 0.12);
+  --obsidian-dashboard-shell-ring: var(--ring);
+  --obsidian-dashboard-shell-control-shadow: 0 0 0 1px var(--border), 0 1px 2px rgb(0 0 0 / 0.06);
+  --obsidian-dashboard-shell-accent-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
   /* Translucent so the backdrop blur shows through. */
-  --obsidian-dashboard-shell-menu: rgb(255 250 244 / 0.92);
-  --obsidian-dashboard-shell-menu-highlight: rgb(42 29 18 / 0.06);
-  --obsidian-dashboard-shell-menu-shadow: 0 0 0 1px rgb(42 29 18 / 0.09), 0 2px 4px rgb(42 29 18 / 0.05), 0 12px 32px -6px rgb(20 14 8 / 0.18);
+  --obsidian-dashboard-shell-menu: rgb(255 255 255 / 0.96);
+  --obsidian-dashboard-shell-menu-highlight: var(--muted);
+  --obsidian-dashboard-shell-menu-shadow: 0 0 0 1px var(--border), 0 2px 4px rgb(0 0 0 / 0.05), 0 12px 32px -6px rgb(0 0 0 / 0.14);
+}
+
+/* Dialogs share menu tokens but sit outside the dark frame. */
+.obsidian-dashboard-shell-layer {
+  --obsidian-dashboard-shell-background: var(--card);
 }
 
 /* Near-black sidebar tokens scoped to the docked sidebar and mobile navigation drawer. */
 .obsidian-dashboard-shell-sidebar-dark {
+  --obsidian-dashboard-shell-accent: var(--sidebar-primary);
+  --obsidian-dashboard-shell-ring: var(--sidebar-ring);
   --obsidian-dashboard-shell-sidebar: #141414;
   --obsidian-dashboard-shell-panel: #141414;
   --obsidian-dashboard-shell-foreground: #f7f1ea;

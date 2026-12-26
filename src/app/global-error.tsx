@@ -25,8 +25,8 @@ export default function GlobalError({
           alignItems: "center",
           justifyContent: "center",
           padding: "24px",
-          backgroundColor: "#f9efe3",
-          color: "#1a1715",
+          backgroundColor: "#f8f7f5",
+          color: "#141414",
           fontFamily: "system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
         }}
       >
@@ -37,8 +37,8 @@ export default function GlobalError({
             width: "100%",
             maxWidth: "420px",
             borderRadius: "16px",
-            border: "1px solid #e5d6c5",
-            backgroundColor: "#fffaf4",
+            border: "1px solid #e6e4e0",
+            backgroundColor: "#ffffff",
             padding: "28px",
             boxShadow: "0 1px 2px rgba(26, 23, 21, 0.05)",
           }}
@@ -46,7 +46,7 @@ export default function GlobalError({
           <h1 style={{ margin: 0, fontSize: "20px", fontWeight: 600, lineHeight: 1.3 }}>
             Something went wrong
           </h1>
-          <p style={{ margin: "10px 0 20px", fontSize: "14px", lineHeight: 1.5, color: "#6b5e54" }}>
+          <p style={{ margin: "10px 0 20px", fontSize: "14px", lineHeight: 1.5, color: "#706d68" }}>
             An unexpected error interrupted this page. Try again to reload your view.
           </p>
           <button
@@ -57,7 +57,7 @@ export default function GlobalError({
               padding: "0 16px",
               borderRadius: "8px",
               border: "none",
-              backgroundColor: "#f8532e",
+              backgroundColor: "#141414",
               color: "#ffffff",
               fontSize: "14px",
               fontWeight: 500,

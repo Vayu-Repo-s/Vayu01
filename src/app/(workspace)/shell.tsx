@@ -167,7 +167,7 @@ export function SidebarLinks({ links }: { links: [string, string][] }) {
             aria-current={path === href ? "page" : undefined}
             className={cn(
               "flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium hover:bg-accent",
-              path === href && "bg-sidebar-accent text-primary",
+              path === href && "bg-sidebar-accent text-sidebar-primary",
             )}
           >
             <Icon className="size-4" aria-hidden />

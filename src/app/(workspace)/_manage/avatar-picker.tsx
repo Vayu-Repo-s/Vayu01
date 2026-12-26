@@ -11,7 +11,7 @@ export function Portrait({ url, size = "md" }: { url: string | null; size?: "md"
   const iconSize = size === "lg" ? 30 : 20;
   return (
     <span
-      className={`relative grid ${box} shrink-0 place-items-center overflow-hidden rounded-full bg-sidebar-accent text-primary`}
+      className={`relative grid ${box} shrink-0 place-items-center overflow-hidden rounded-full bg-primary text-primary-foreground`}
     >
       <UserRound aria-hidden size={iconSize} />
       {src && (

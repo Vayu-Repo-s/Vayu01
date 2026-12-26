@@ -57,7 +57,7 @@ function ImageFallback({ url, name }: { url: string | null; name?: string }) {
   return (
     <span
       className={cn(
-        "relative grid shrink-0 place-items-center overflow-hidden bg-sidebar-accent font-medium text-primary",
+        "relative grid shrink-0 place-items-center overflow-hidden bg-primary font-medium text-primary-foreground",
         name ? "size-11 rounded-full" : "h-24 w-16 rounded-lg",
       )}
     >
