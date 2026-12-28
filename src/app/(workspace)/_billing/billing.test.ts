@@ -7,7 +7,7 @@ import { api } from "../_manage/shared";
 import { saveLibraryCell } from "../_creative-library/api";
 import { problem } from "../_manage/model";
 import { fetchBilling, confirmSubscription, openPaymentPage, parseBilling, readCheckoutReturn, type CheckoutReturn, type VisiblePlan } from "./model";
-import { BillingNotice, BillingSection, NewWorkspaceDialog, PlanCard } from "./view";
+import { BillingNotice, BillingSection, NewWorkspaceDialog, PlanCard, runPayment, upgradePlan } from "./view";
 
 import { notifyPausedWrite, watchBillingRefresh } from "./refresh";
 
@@ -436,5 +436,59 @@ describe("billing refresh", () => {
     } finally {
       watcher.dispose();
     }
+  });
+});
+
+describe("header Upgrade", () => {
+  const free = { ...plan, has_cloud: false, status: null, trial_source: null, trial_ends_at: null };
+  it.each(["owner", "admin"] as const)("shows only Free pricing for %s", role => {
+    for (const state of [null, parseBilling({ enabled: false, access: "full" }, true), parseBilling(free, false)]) {
+      expect(upgradePlan(role, state)).toBeNull();
+    }
+    for (const status of ["active", "past_due", "cancelled", "trialing"]) {
+      expect(upgradePlan(role, parseBilling({ ...plan, status }, true))).toBeNull();
+    }
+    const offer = upgradePlan(role, parseBilling(free, true));
+    expect(offer).toBeTruthy();
+    const html = renderToStaticMarkup(createElement(PlanCard, {
+      plan: offer!, workspaceId: 5, onOpenSettings: vi.fn(),
+    }));
+    expect(html).toContain("Vayu Cloud — $29 / month");
+    expect(html).toContain("Flat monthly plan. Unlimited access. Cancel anytime.");
+    expect(html.match(/<li>/g)).toHaveLength(4);
+    expect(html.includes("Upgrade for $29/mo")).toBe(role === "owner");
+    expect(html.includes("/settings#billing")).toBe(role === "owner");
+    expect(html.includes("Only the workspace owner can upgrade")).toBe(role === "admin");
+  });
+
+  it("excludes Editors even with a stale manager result", () => {
+    expect(upgradePlan("editor", parseBilling(free, true))).toBeNull();
+  });
+
+  it("locks concurrent checkout, handles existing subscriptions and allows retries on errors", async () => {
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(Response.json({ error: { reason: "already_subscribed" } }, { status: 409 }))
+      .mockResolvedValueOnce(Response.json({}, { status: 502 }));
+    vi.stubGlobal("fetch", fetcher);
+    const handlers = { setPending: vi.fn(), setError: vi.fn(), alreadySubscribed: vi.fn() };
+    const request = { current: null };
+    const run = () => runPayment(request, 5, "checkout", handlers);
+    await Promise.all([run(), run()]);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(fetcher).toHaveBeenCalledWith("/api/workspaces/5/billing/checkout", expect.objectContaining({ method: "POST" }));
+    expect(handlers.alreadySubscribed).toHaveBeenCalledOnce();
+    await run();
+    expect(handlers.setError).toHaveBeenLastCalledWith(expect.stringContaining("temporarily unavailable"));
+    expect(handlers.setPending).toHaveBeenLastCalledWith(false);
+  });
+
+  it("labels a renewing plan Active alongside its date and portal", () => {
+    const html = renderToStaticMarkup(createElement(BillingSection, {
+      workspaceId: 5, refresh: vi.fn(), checkoutReturn: "none",
+      plan: { ...free, has_cloud: true, status: "active", current_period_end: "2027-02-01T00:00:00Z", has_portal: true },
+    }));
+    expect(html).toContain("Vayu Cloud · Active");
+    expect(html).toContain("Renews Feb 1, 2027.");
+    expect(html).toContain("Manage subscription");
   });
 });

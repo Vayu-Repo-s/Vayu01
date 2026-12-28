@@ -6,6 +6,9 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { Dialog } from "radix-ui";
 import type { WorkspaceRole } from "@/lib/api/http";
 import { SelfServeForm } from "../../onboarding/self-serve";
+import {
+  DashboardButton, DashboardPopover, DashboardPopoverContent, DashboardPopoverTrigger,
+} from "@/components/block/dashboard-shell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { beginRequest, scheduleCancellable, type ActiveRequest } from "@/lib/request-lifecycle";
@@ -37,15 +40,13 @@ const BillingContext = createContext<{
   refresh: (signal: AbortSignal) => Promise<BillingState>;
 } | null>(null);
 
-export function WorkspaceBilling({
+export function WorkspaceBillingProvider({
   workspaceId,
   role,
-  className,
   children,
 }: {
   workspaceId: number;
   role: WorkspaceRole;
-  className?: string;
   children: ReactNode;
 }) {
   const [state, setState] = useState<BillingState | null>(null);
@@ -77,7 +78,7 @@ export function WorkspaceBilling({
 
   return (
     <BillingContext.Provider value={{ state, workspaceId, role, failed, refresh, retry: () => retryRef.current() }}>
-      <main className={className}>{children}</main>
+      {children}
     </BillingContext.Provider>
   );
 }
@@ -113,22 +114,84 @@ const features = [
   ["Managed hosting & updates", "we run and maintain Vayu for you."],
 ];
 
+export function upgradePlan(role: WorkspaceRole, state: BillingState | null) {
+  if (role === "editor" || state?.kind !== "manager" || state.plan.has_cloud) return null;
+  return { ...state.plan, can_subscribe: role === "owner" && state.plan.can_subscribe };
+}
+
+export function WorkspaceUpgrade() {
+  const billing = useContext(BillingContext);
+  const plan = billing && upgradePlan(billing.role, billing.state);
+  if (!billing || !plan) return null;
+  return <UpgradePopover workspaceId={billing.workspaceId} plan={plan} />;
+}
+
+function UpgradePopover({ workspaceId, plan }: { workspaceId: number; plan: VisiblePlan }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <DashboardPopover open={open} onOpenChange={setOpen}>
+      <DashboardPopoverTrigger asChild>
+        <DashboardButton>Upgrade</DashboardButton>
+      </DashboardPopoverTrigger>
+      <DashboardPopoverContent
+        align="end"
+        aria-label="Vayu Cloud pricing"
+        collisionPadding={16}
+        className="w-96 max-w-[calc(100vw-2rem)] max-h-(--radix-popover-content-available-height) overflow-y-auto p-4"
+      >
+        <PlanCard plan={plan} workspaceId={workspaceId} onOpenSettings={() => setOpen(false)} />
+      </DashboardPopoverContent>
+    </DashboardPopover>
+  );
+}
+
+export async function runPayment(
+  request: { current: ActiveRequest | null },
+  workspaceId: number,
+  target: PlanAction,
+  handlers: {
+    setPending: (value: boolean) => void;
+    setError: (value: string | null) => void;
+    alreadySubscribed: () => void;
+  },
+) {
+  if (request.current) return;
+  const active = beginRequest();
+  request.current = active;
+  handlers.setPending(true);
+  handlers.setError(null);
+  try {
+    const result = await openPaymentPage(workspaceId, target, active.signal);
+    if (active.signal.aborted) return;
+    if (result.kind === "redirect") window.location.assign(result.url);
+    else if (result.kind === "already_subscribed") handlers.alreadySubscribed();
+    else handlers.setError(result.message);
+  } finally {
+    active.finish();
+    request.current = null;
+    if (!active.signal.aborted) handlers.setPending(false);
+  }
+}
+
 export function PlanCard({
   plan,
   workspaceId,
   hideActions = false,
   incomplete = false,
+  onOpenSettings,
 }: {
   plan: VisiblePlan;
   workspaceId: number;
   hideActions?: boolean;
   incomplete?: boolean;
+  onOpenSettings?: () => void;
 }) {
+  const billing = useContext(BillingContext);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [usePortal, setUsePortal] = useState(false);
   const request = useRef<ActiveRequest | null>(null);
-  const action = usePortal ? (plan.has_portal ? "portal" : null) : planAction(plan);
+  const action = usePortal ? (!onOpenSettings && plan.has_portal ? "portal" : null) : onOpenSettings ? "checkout" : planAction(plan);
   const askOwner = action === "checkout" && !plan.can_subscribe;
   const canRetry = !hideActions && action === "checkout" && !askOwner;
   const coveredOwner = plan.billed_in_other_workspace && plan.can_subscribe;
@@ -143,34 +206,22 @@ export function PlanCard({
 
   useEffect(() => () => request.current?.abort(), []);
 
-  async function openPage(target: PlanAction) {
-    if (request.current) return;
-    const active = beginRequest();
-    request.current = active;
-    setPending(true);
-    setError(null);
-    try {
-      const result = await openPaymentPage(workspaceId, target, active.signal);
-      if (active.signal.aborted) return;
-      if (result.kind === "redirect") {
-        window.location.assign(result.url);
-      } else if (result.kind === "already_subscribed") {
+  function openPage(target: PlanAction) {
+    return runPayment(request, workspaceId, target, {
+      setPending,
+      setError,
+      alreadySubscribed() {
         setUsePortal(true);
+        billing?.retry();
         setError(plan.has_portal
           ? "A subscription already exists. Open Manage subscription to update it."
           : "A subscription already exists. Open Billing in the workspace where it was purchased, or refresh this page to check again.");
-      } else {
-        setError(result.message);
-      }
-    } finally {
-      active.finish();
-      request.current = null;
-      if (!active.signal.aborted) setPending(false);
-    }
+      },
+    });
   }
 
   return (
-    <div className="min-w-0 space-y-4 rounded-xl border bg-card p-4 text-card-foreground sm:p-5">
+    <div className={cn("min-w-0 space-y-4", !onOpenSettings && "rounded-xl border bg-card p-4 text-card-foreground sm:p-5")}>
       <div className="space-y-1">
         <h3 className="text-base font-semibold">
           {promoFreeAccess ? "Vayu Cloud — Free access" : "Vayu Cloud — $29 / month"}
@@ -218,16 +269,27 @@ export function PlanCard({
               Subscribing now starts $29/mo billing immediately and does not add onto your remaining free days.
             </p>
           )}
-          <Button type="button" disabled={pending} onClick={() => void openPage(action)} className="w-full sm:w-auto">
-            {pending
-              ? "Opening…"
-              : action === "portal"
-                ? "Manage subscription"
-                : promoFreeAccess
-                  ? "Subscribe now ($29/mo)"
-                  : "Upgrade for $29/mo"}
-          </Button>
+          {onOpenSettings ? (
+            <DashboardButton variant="primary" size="md" className="w-full" disabled={pending} onClick={() => void openPage("checkout")}>
+              {pending ? "Opening…" : "Upgrade for $29/mo"}
+            </DashboardButton>
+          ) : (
+            <Button type="button" disabled={pending} onClick={() => void openPage(action)} className="w-full sm:w-auto">
+              {pending
+                ? "Opening…"
+                : action === "portal"
+                  ? "Manage subscription"
+                  : promoFreeAccess
+                    ? "Subscribe now ($29/mo)"
+                    : "Upgrade for $29/mo"}
+            </Button>
+          )}
         </div>
+      )}
+      {onOpenSettings && plan.can_subscribe && (
+        <Link href="/settings#billing" onClick={onOpenSettings} className="block text-center text-sm text-muted-foreground underline-offset-4 hover:underline">
+          Billing settings
+        </Link>
       )}
     </div>
   );
@@ -409,7 +471,8 @@ export function BillingSection({
   const status = cancelling ? (periodEnd ? `Cancels on ${periodEnd}` : "Cancelled")
     : plan.status === "past_due" ? "Past due"
     : !plan.has_cloud ? "Free"
-    : isPromoTrial(plan) ? "Free access" : "Vayu Cloud";
+    : isPromoTrial(plan) ? "Free access"
+    : plan.status === "active" ? "Vayu Cloud · Active" : "Vayu Cloud";
 
   return (
     <section ref={section} id="billing" aria-labelledby="billing-title" className="min-w-0 scroll-mt-6 space-y-4">

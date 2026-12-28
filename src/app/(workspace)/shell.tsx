@@ -53,7 +53,7 @@ import {
   workspaceRoleLabel,
   type WorkspacePath,
 } from "@/lib/workspaces/navigation";
-import { WorkspaceBilling, WorkspaceBillingNotice } from "./_billing/view";
+import { WorkspaceBillingProvider, WorkspaceBillingNotice, WorkspaceUpgrade } from "./_billing/view";
 import { workspaceCache } from "./_cache/swr-cache";
 import { FeedbackDialog } from "./_feedback/feedback-dialog";
 import { WalkthroughBanner } from "./_walkthrough/walkthrough-banner";
@@ -551,6 +551,7 @@ export function WorkspaceShell({
 
   return (
     <div className="h-dvh w-full overflow-hidden">
+      <WorkspaceBillingProvider key={`${workspaceId}-${role}`} workspaceId={workspaceId} role={role}>
       <DashboardShell
         brand={{ name: workspaceName }}
         sidebarHeader={({ closeDrawer }) => (
@@ -583,6 +584,7 @@ export function WorkspaceShell({
         headerActions={
           <>
             {isLeaderboard && leaderboardPeriod}
+            {!staleReloadTarget && <WorkspaceUpgrade key={pathname} />}
             <SyncStatus
               key={workspaceId}
               id={workspaceId}
@@ -779,12 +781,7 @@ export function WorkspaceShell({
           </div>
         )}
       >
-        <WorkspaceBilling
-          key={`${workspaceId}-${role}`}
-          className={cn("min-h-full", !isOverview && "p-5 md:p-8")}
-          workspaceId={workspaceId}
-          role={role}
-        >
+        <main className={cn("min-h-full", !isOverview && "p-5 md:p-8")}>
           {staleReloadTarget ? (
             <div
               role="alert"
@@ -859,8 +856,9 @@ export function WorkspaceShell({
               {children}
             </>
           )}
-        </WorkspaceBilling>
+        </main>
       </DashboardShell>
+      </WorkspaceBillingProvider>
       <FeedbackDialog
         open={feedbackOpen}
         onOpenChange={setFeedbackOpen}
