@@ -453,7 +453,9 @@ describe("header Upgrade", () => {
     const html = renderToStaticMarkup(createElement(PlanCard, {
       plan: offer!, workspaceId: 5, onOpenSettings: vi.fn(),
     }));
-    expect(html).toContain("Vayu Cloud — $29 / month");
+    expect(html).toContain("Upgrade your plan");
+    expect(html).toContain("Vayu Cloud");
+    expect(html).toContain("$29");
     expect(html).toContain("Flat monthly plan. Unlimited access. Cancel anytime.");
     expect(html.match(/<li>/g)).toHaveLength(4);
     expect(html.includes("Upgrade for $29/mo")).toBe(role === "owner");
