@@ -1,6 +1,6 @@
+import { requireActiveBilling } from "@/lib/billing/guard";
 import { NextResponse, type NextRequest } from "next/server";
-import { apiError, crossOriginError } from "@/lib/api/http";
-import { requireWritableManager } from "@/lib/billing/guard";
+import { requireWorkspaceManager, apiError, crossOriginError } from "@/lib/api/http";
 import { classifyWorkspaceAdSets } from "@/lib/classify/ad-sets";
 import { getTypesafeApiKey } from "@/lib/classify/env";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -24,8 +24,10 @@ const NO_STORE = { "Cache-Control": "no-store" };
 export async function POST(request: NextRequest, { params }: Context) {
   const refused = crossOriginError(request);
   if (refused !== null) return refused;
-  const access = await requireWritableManager((await params).workspaceId);
+  const access = await requireWorkspaceManager((await params).workspaceId);
   if (access.kind === "error") return access.response;
+  const denied = await requireActiveBilling(access.ctx);
+  if (denied) return denied;
   const { workspaceId } = access.ctx;
 
   const apiKey = getTypesafeApiKey();

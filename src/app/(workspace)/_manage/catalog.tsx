@@ -1562,7 +1562,7 @@ export function Team({
             ? "Remove yourself from this workspace?"
             : "Remove member?"
         }
-        description="Access is revoked right away. This works even while billing is paused."
+        description="Access is revoked right away."
       >
         {removingMember && (
           <div className="flex flex-col gap-4">

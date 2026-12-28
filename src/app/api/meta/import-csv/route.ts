@@ -1,7 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { apiError, crossOriginError, findManageableConnection, requireUser } from "@/lib/api/http";
-import { requireActiveBilling } from "@/lib/billing/guard";
 import { parseMetaAdsCsv } from "@/lib/meta/csv";
 import { planImport } from "@/lib/meta/plan";
 import { checkImportPlacement, ParentConflictError, writeImportPlan, type PlacementCheck } from "@/lib/meta/store";
@@ -73,8 +72,6 @@ export async function POST(request: NextRequest) {
 
   const found = await findManageableConnection(auth.supabase, connectionId.data, workspaceId.data);
   if (found.kind === "error") return found.response;
-  const paused = await requireActiveBilling({ supabase: auth.supabase, workspaceId: found.connection.workspace_id });
-  if (paused !== null) return paused;
   const connection = found.connection;
 
   const { data: settings, error: settingsError } = await auth.supabase

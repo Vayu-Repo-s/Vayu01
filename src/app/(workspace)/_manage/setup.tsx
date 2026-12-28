@@ -6,7 +6,8 @@ import { NativeSelect } from "./native-select";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { ChevronDown, FileSpreadsheet, Link2, Plus, RefreshCw, Upload } from "lucide-react";
+import { CloudPrompt, useCloudAccess } from "../_billing/view";
+import { ChevronDown, FileSpreadsheet, Link2, RefreshCw, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { trackEvent } from "@/instrumentation-client";
 import type { WorkspaceRole } from "@/lib/api/http";
@@ -106,8 +107,8 @@ export function connectionSourceLabel(
 ): string {
   const provider = connectionProviderOf(a);
   if (provider === "zernio") return "Connected via Meta";
-  if (provider === "meta_token") return "Token saved";
-  return "No token";
+  if (provider === "meta_token") return "Legacy Meta connection";
+  return "CSV import";
 }
 
 function accountStatusDot(status: string): string {
@@ -204,7 +205,7 @@ export function Setup({ workspace, base, role }: { workspace: number; base: stri
   if (started && syncBannerStale({ started, data: accounts.data })) setStarted(null);
   const [editing, edit] = useState<Account | null>(null);
   const [adding, setAdding] = useState(false);
-  const [formMode, setFormMode] = useState<MetaConnectionMode>("csv_only");
+  const cloud = useCloudAccess();
   const [selectedCsvConnectionId, setSelectedCsvConnectionId] = useState("");
   const [pendingPick, setPendingPick] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -221,13 +222,6 @@ export function Setup({ workspace, base, role }: { workspace: number; base: stri
   const [zernioError, setZernioError] = useState<string | null>(null);
   const zernioBusyRef = useRef(false);
   const zernioRequestRef = useRef<ActiveRequest | null>(null);
-  const tokenInput = useRef<HTMLInputElement>(null);
-
-  const editingMode = editing ? connectionModeOf(editing) : null;
-  const editingProvider = editing ? connectionProviderOf(editing) : null;
-  const activeMode: MetaConnectionMode = editingMode === "api" ? "api" : formMode;
-  const canChooseMode = !editing || editingMode === "csv_only";
-
   const searchKey = searchParams.toString();
   const [handledSearch, setHandledSearch] = useState<string | null>(null);
   if (handledSearch !== searchKey) {
@@ -245,9 +239,9 @@ export function Setup({ workspace, base, role }: { workspace: number; base: stri
     }
   }
 
-  if (pendingPick && accounts.data !== undefined) {
+  if (pendingPick && cloud !== null && accounts.data !== undefined) {
     setPendingPick(false);
-    if (accounts.data.zernio_enabled) {
+    if (cloud && accounts.data.zernio_enabled) {
       setReturnBanner(null);
       setPickerOpen(true);
     }
@@ -275,13 +269,6 @@ export function Setup({ workspace, base, role }: { workspace: number; base: stri
       zernioBusyRef.current = false;
     };
   }, []);
-
-  useEffect(() => {
-    const input = tokenInput.current;
-    return () => {
-      if (input) input.value = "";
-    };
-  }, [editing, adding, activeMode]);
 
   const syncing = connections.some(
     (a) => connectionCapabilitiesOf(a).sync && a.status === "syncing",
@@ -406,9 +393,9 @@ export function Setup({ workspace, base, role }: { workspace: number; base: stri
   const showForm =
     adding ||
     editing !== null ||
-    (accounts.data !== undefined && connections.length === 0 && !zernioEnabled);
+    (accounts.data !== undefined && connections.length === 0 && (!zernioEnabled || cloud === false));
   const showConnectEmpty =
-    accounts.data !== undefined && connections.length === 0 && zernioEnabled && !showForm;
+    accounts.data !== undefined && connections.length === 0 && zernioEnabled && cloud && !showForm;
   const anyBusy = action.busy || zernioBusy || historyAction.busy || scoringAction.busy;
 
   const tabs: SectionTabItem<SettingsTab>[] = [
@@ -458,8 +445,7 @@ export function Setup({ workspace, base, role }: { workspace: number; base: stri
               <RefreshCw aria-hidden size={14} />
               Refresh
             </Button>
-            {!showForm && !showConnectEmpty && (
-              zernioEnabled ? (
+            {!showForm && !showConnectEmpty && zernioEnabled && cloud && (
                 <Button
                   size="sm"
                   disabled={anyBusy}
@@ -468,26 +454,12 @@ export function Setup({ workspace, base, role }: { workspace: number; base: stri
                   <Link2 aria-hidden size={14} />
                   {zernioBusy ? "Opening Meta…" : "Connect Meta account"}
                 </Button>
-              ) : (
-                <Button
-                  size="sm"
-                  disabled={anyBusy}
-                  onClick={() => {
-                    action.clear();
-                    edit(null);
-                    setFormMode("api");
-                    setAdding(true);
-                  }}
-                >
-                  <Plus aria-hidden size={15} />
-                  Connect account
-                </Button>
-              )
             )}
           </div>
         </div>
 
-        {accounts.data?.meta_sync_days !== undefined && (
+        <CloudPrompt feature="Connect Meta" />
+        {cloud && accounts.data?.meta_sync_days !== undefined && (
           <form
             method="post"
             className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-4"
@@ -529,7 +501,7 @@ export function Setup({ workspace, base, role }: { workspace: number; base: stri
           >
             <p className="min-w-0 flex-1 wrap-anywhere">{returnBanner.message}</p>
             <div className="flex flex-wrap items-center gap-2">
-              {returnBanner.canReconnect && (
+              {cloud && returnBanner.canReconnect && (
                 <Button
                   type="button"
                   size="sm"
@@ -618,28 +590,10 @@ export function Setup({ workspace, base, role }: { workspace: number; base: stri
                   action.clear();
                   setZernioError(null);
                   edit(null);
-                  setFormMode("csv_only");
                   setAdding(true);
                 }}
               >
                 Add CSV-only account
-              </Button>
-              <span aria-hidden>·</span>
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                disabled={anyBusy}
-                className="h-7 px-2 text-xs text-foreground"
-                onClick={() => {
-                  action.clear();
-                  setZernioError(null);
-                  edit(null);
-                  setFormMode("api");
-                  setAdding(true);
-                }}
-              >
-                Paste a manual token instead
               </Button>
             </div>
           </section>
@@ -647,24 +601,8 @@ export function Setup({ workspace, base, role }: { workspace: number; base: stri
 
         {showForm && (
           <Panel
-            title={
-              editing
-                ? "Edit " + editing.ad_account_id
-                : activeMode === "csv_only"
-                  ? "Add CSV-only Meta ad account"
-                  : "Connect Meta ad account"
-            }
-            hint={
-              editingProvider === "zernio"
-                ? "Update the display name or currency, or paste an access token to switch from Connect Meta to a manual token."
-                : editingMode === "api"
-                  ? "Leave replacement token blank to keep the existing encrypted token."
-                  : activeMode === "csv_only"
-                    ? "Pilot mode without a Meta access token. Data updates only when you upload an Ads Manager CSV, and ads are linked manually in Assign."
-                    : editingMode === "csv_only"
-                      ? "Adding an access token upgrades this account to Meta API sync while keeping its imported history. Tokens are stored encrypted and never displayed again."
-                      : "Tokens are stored encrypted and never displayed again."
-            }
+            title={editing ? "Edit " + editing.ad_account_id : "Add CSV-only Meta ad account"}
+            hint="Upload an Ads Manager CSV to update performance data. Link ads manually in Assign."
           >
             <form
               method="post"
@@ -672,106 +610,24 @@ export function Setup({ workspace, base, role }: { workspace: number; base: stri
               onSubmit={(event) => {
                 event.preventDefault();
                 const form = event.currentTarget;
-                const body = connectionBody(new FormData(form), workspace, activeMode);
-                const input = form.elements.namedItem("access_token");
-                if (input instanceof HTMLInputElement) input.value = "";
-                const wasCsvOnly = editingMode === "csv_only";
+                const body = connectionBody(new FormData(form), workspace);
                 void action.run(async () => {
                   const saved = await api<{
                     connection?: { id?: number };
-                    zernio_access_removed?: boolean | null;
                   }>("/api/meta/connections", "POST", body);
-                  if (saved?.zernio_access_removed === false) {
-                    setLocalPendingRemoval(true);
-                    setPendingRemovalClearedForData(null);
-                    setPendingRemovalError(null);
-                  }
-                  if (activeMode === "csv_only" && typeof saved?.connection?.id === "number") {
+                  if (typeof saved?.connection?.id === "number") {
                     setSelectedCsvConnectionId(String(saved.connection.id));
                   }
                   form.reset();
                   edit(null);
                   setAdding(false);
                   reload();
-                  if (activeMode === "csv_only") {
-                    return editing
+                  return editing
                       ? "CSV-only account updated."
                       : "CSV-only account saved. Upload an Ads Manager export in the CSV import tab.";
-                  }
-                  return wasCsvOnly
-                    ? "Meta API token saved. Automatic sync and connection testing are now enabled."
-                    : "Connection saved.";
                 });
               }}
             >
-              {canChooseMode && (
-                <fieldset className="mb-4" disabled={action.busy}>
-                  <legend className="mb-2 text-xs font-medium text-muted-foreground">
-                    Connection mode
-                  </legend>
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <label
-                      className={cn(
-                        "flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 text-sm transition-colors",
-                        activeMode === "csv_only"
-                          ? "border-primary bg-primary/5"
-                          : "border-border bg-background hover:bg-muted/30",
-                      )}
-                    >
-                      <input
-                        type="radio"
-                        name="connection_mode"
-                        value="csv_only"
-                        checked={activeMode === "csv_only"}
-                        onChange={() => {
-                          if (tokenInput.current) tokenInput.current.value = "";
-                          action.clear();
-                          setFormMode("csv_only");
-                        }}
-                        className="mt-0.5 accent-primary"
-                      />
-                      <span className="min-w-0">
-                        <span className="block font-medium">
-                          {editingMode === "csv_only" ? "Keep CSV-only (no token)" : "CSV-only (Pilot · No token)"}
-                        </span>
-                        <span className="mt-0.5 block text-xs text-muted-foreground">
-                          Import Ads Manager CSV exports manually. No automatic sync or Meta API calls.
-                        </span>
-                      </span>
-                    </label>
-                    <label
-                      className={cn(
-                        "flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 text-sm transition-colors",
-                        activeMode === "api"
-                          ? "border-primary bg-primary/5"
-                          : "border-border bg-background hover:bg-muted/30",
-                      )}
-                    >
-                      <input
-                        type="radio"
-                        name="connection_mode"
-                        value="api"
-                        checked={activeMode === "api"}
-                        onChange={() => {
-                          action.clear();
-                          setFormMode("api");
-                        }}
-                        className="mt-0.5 accent-primary"
-                      />
-                      <span className="min-w-0">
-                        <span className="block font-medium">
-                          {editingMode === "csv_only" ? "Upgrade to Meta API (add token)" : "Meta API (Own brand)"}
-                        </span>
-                        <span className="mt-0.5 block text-xs text-muted-foreground">
-                          Connect an <code className="text-[11px]">ads_read</code> token for Test, Sync now,
-                          and ad set auto-classification.
-                        </span>
-                      </span>
-                    </label>
-                  </div>
-                </fieldset>
-              )}
-
               <fieldset className={grid} disabled={action.busy}>
                 <Control
                   label="Ad account ID"
@@ -796,31 +652,11 @@ export function Setup({ workspace, base, role }: { workspace: number; base: stri
                   placeholder="INR"
                   defaultValue={editing?.currency ?? ""}
                 />
-                {activeMode === "api" && (
-                  <Control
-                    label={
-                      editingMode === "api" ? "Replacement token (optional)" : "Access token"
-                    }
-                    ref={tokenInput}
-                    name="access_token"
-                    type="password"
-                    minLength={20}
-                    maxLength={4096}
-                    required={editingMode !== "api"}
-                    autoComplete="off"
-                  />
-                )}
                 <div className="col-span-full flex flex-wrap gap-2">
                   <Button type="submit" size="sm">
-                    {activeMode === "csv_only"
-                      ? editing
-                        ? "Save CSV-only account"
-                        : "Add CSV-only account"
-                      : editingMode === "csv_only"
-                        ? "Save & enable Meta API"
-                        : "Save connection"}
+                    {editing ? "Save CSV-only account" : "Add CSV-only account"}
                   </Button>
-                  {(editing || connections.length > 0 || zernioEnabled) && (
+                  {(editing || connections.length > 0 || (zernioEnabled && cloud)) && (
                     <Button
                       type="button"
                       size="sm"
@@ -856,7 +692,7 @@ export function Setup({ workspace, base, role }: { workspace: number; base: stri
                 const mode = connectionModeOf(a);
                 const caps = connectionCapabilitiesOf(a);
                 const isCsvOnly = mode === "csv_only";
-                const coverage = isCsvOnly ? null : syncCoverage(accounts.data?.meta_sync_days, a);
+                const coverage = !cloud || isCsvOnly ? null : syncCoverage(accounts.data?.meta_sync_days, a);
                 const canDisconnect = provider === "zernio" || provider === "meta_token";
                 return (
                   <li
@@ -913,7 +749,7 @@ export function Setup({ workspace, base, role }: { workspace: number; base: stri
                                   {a.last_sync_error}
                                 </p>
                               )}
-                              {caps.sync &&
+                              {cloud && caps.sync &&
                                 [pauseNote(a), hydrationNote(a)].map(
                                   (note) =>
                                     note && (
@@ -928,7 +764,8 @@ export function Setup({ workspace, base, role }: { workspace: number; base: stri
                       </div>
 
                       <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
-                        {caps.test && (
+                        {!isCsvOnly && <CloudPrompt feature="Sync now & Test" />}
+                        {cloud && caps.test && (
                           <Button
                             size="sm"
                             variant="ghost"
@@ -951,7 +788,7 @@ export function Setup({ workspace, base, role }: { workspace: number; base: stri
                             Test
                           </Button>
                         )}
-                        <Button
+                        {isCsvOnly && <Button
                           size="sm"
                           variant="ghost"
                           disabled={anyBusy}
@@ -960,12 +797,11 @@ export function Setup({ workspace, base, role }: { workspace: number; base: stri
                             action.clear();
                             setZernioError(null);
                             setAdding(false);
-                            setFormMode(mode);
                             edit(a);
                           }}
                         >
                           Edit
-                        </Button>
+                        </Button>}
                         {canDisconnect && (
                           <Button
                             size="sm"
@@ -995,7 +831,7 @@ export function Setup({ workspace, base, role }: { workspace: number; base: stri
                             Import CSV
                           </Button>
                         )}
-                        {caps.sync && (
+                        {cloud && caps.sync && (
                           <Button
                             size="sm"
                             disabled={anyBusy || a.status === "syncing"}
@@ -1020,7 +856,6 @@ export function Setup({ workspace, base, role }: { workspace: number; base: stri
 
             {!showForm && (
               <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-muted-foreground">
-                <span>Need a CSV-only account or manual token?</span>
                 <div className="flex flex-wrap items-center gap-1">
                   <Button
                     variant="ghost"
@@ -1031,31 +866,12 @@ export function Setup({ workspace, base, role }: { workspace: number; base: stri
                       action.clear();
                       setZernioError(null);
                       edit(null);
-                      setFormMode("csv_only");
                       setAdding(true);
                     }}
                   >
                     <Upload aria-hidden size={13} />
                     Add CSV-only account
                   </Button>
-                  {zernioEnabled && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={anyBusy}
-                      className="h-7 px-2 text-xs text-foreground"
-                      onClick={() => {
-                        action.clear();
-                        setZernioError(null);
-                        edit(null);
-                        setFormMode("api");
-                        setAdding(true);
-                      }}
-                    >
-                      <Plus aria-hidden size={13} />
-                      Manual token
-                    </Button>
-                  )}
                 </div>
               </div>
             )}
@@ -1064,7 +880,7 @@ export function Setup({ workspace, base, role }: { workspace: number; base: stri
       </div>
 
       <ZernioAccountPickerModal
-        open={pickerOpen}
+        open={cloud === true && pickerOpen}
         onOpenChange={setPickerOpen}
         workspaceId={workspace}
         onConnected={handleZernioConnected}
@@ -1092,7 +908,6 @@ export function Setup({ workspace, base, role }: { workspace: number; base: stri
           onAddCsvOnly={() => {
             action.clear();
             edit(null);
-            setFormMode("csv_only");
             setAdding(true);
             setTab("accounts");
           }}
@@ -1363,6 +1178,7 @@ function ScoringForm({
   notice: React.ReactNode;
   onSubmit: (formData: FormData) => void;
 }) {
+  const cloud = useCloudAccess();
   const [rule, setRule] = useState(settings.win_rule);
   const [spendCurrency, setSpendCurrency] = useState(settings.editor_spend_currency ?? "");
   const currencyOptions =
@@ -1610,14 +1426,14 @@ function ScoringForm({
         </div>
       </details>
 
-      <div className="min-w-0 rounded-xl border border-border bg-card p-5">
+      {cloud && <div className="min-w-0 rounded-xl border border-border bg-card p-5">
         <SyncWindow
           key={settings.meta_sync_days}
           initialDays={settings.meta_sync_days}
           label="Meta data sync"
           disabled={busy}
         />
-      </div>
+      </div>}
 
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-5 py-3.5">
         <div className="min-w-0 text-xs text-muted-foreground">

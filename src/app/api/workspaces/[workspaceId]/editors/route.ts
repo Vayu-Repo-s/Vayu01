@@ -1,6 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { apiError, queryFlag, readJson, requireWorkspaceManager, selectAll, writeErrorResponse } from "@/lib/api/http";
-import { requireWritableManager } from "@/lib/billing/guard";
 import { foreignAvatarError } from "@/lib/avatars/avatars";
 import { isForeignAvatarPath } from "@/lib/validation/avatar";
 import { EDITOR_COLUMNS, editorCreateSchema } from "@/lib/workspaces/catalog";
@@ -41,7 +40,7 @@ export async function GET(request: NextRequest, { params }: Context) {
 }
 
 export async function POST(request: NextRequest, { params }: Context) {
-  const access = await requireWritableManager((await params).workspaceId);
+  const access = await requireWorkspaceManager((await params).workspaceId);
   if (access.kind === "error") return access.response;
   const { supabase, workspaceId } = access.ctx;
 

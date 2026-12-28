@@ -6,7 +6,8 @@ const managerSchema = z.object({
   enabled: z.literal(true),
   access,
   status: z.enum(["trialing", "active", "past_due", "cancelled", "expired"]).nullable(),
-  trial_source: z.enum(["standard", "promo"]).nullable().optional(),
+  has_cloud: z.boolean(),
+  trial_source: z.literal("promo").nullable().optional(),
   trial_ends_at: z.string().nullable(),
   current_period_end: z.string().nullable(),
   cancel_at_period_end: z.boolean(),
@@ -17,7 +18,7 @@ const managerSchema = z.object({
 });
 
 export type ManagerBilling = z.infer<typeof managerSchema>;
-export type VisiblePlan = ManagerBilling & { status: NonNullable<ManagerBilling["status"]> };
+export type VisiblePlan = ManagerBilling;
 export type BillingState =
   | { kind: "hidden" }
   | { kind: "editor"; access: z.infer<typeof access> }
@@ -28,7 +29,7 @@ export function parseBilling(value: unknown, canManage: boolean): BillingState {
   if (!summary.enabled) return { kind: "hidden" };
   if (!canManage) return { kind: "editor", access: summary.access };
   const plan = managerSchema.parse(value);
-  return plan.status === null ? { kind: "hidden" } : { kind: "manager", plan: { ...plan, status: plan.status } };
+  return { kind: "manager", plan };
 }
 
 export async function fetchBilling(workspaceId: number, canManage: boolean, signal: AbortSignal) {
@@ -49,22 +50,21 @@ export function formatBillingDate(value: string | null) {
 
 const PROMO_BANNER_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
 
-export function isPromoTrial(plan: Pick<VisiblePlan, "status" | "trial_source">): boolean {
-  return plan.status === "trialing" && plan.trial_source === "promo";
+export function isPromoTrial(plan: Pick<VisiblePlan, "status" | "trial_source" | "has_cloud">): boolean {
+  return plan.has_cloud && plan.status === "trialing" && plan.trial_source === "promo";
 }
 
 /** Promo free-access users only see the top countdown banner in their final 14 days. */
 export function shouldShowTrialBanner(plan: VisiblePlan, now: number): boolean {
-  if (plan.status !== "trialing") return false;
-  if (!isPromoTrial(plan)) return true;
+  if (!isPromoTrial(plan)) return false;
   const remaining = (plan.trial_ends_at && now ? Date.parse(plan.trial_ends_at) : NaN) - now;
-  return Number.isFinite(remaining) && remaining <= PROMO_BANNER_WINDOW_MS;
+  return remaining > 0 && remaining <= PROMO_BANNER_WINDOW_MS;
 }
 
 export function trialTimeLeft(value: string | null, now: number) {
   const remaining = (value && now ? Date.parse(value) : NaN) - now;
   if (!Number.isFinite(remaining)) return null;
-  if (remaining <= 0) return "Trial ended";
+  if (remaining <= 0) return null;
   if (remaining < 3_600_000) return "Less than an hour left";
   const hours = Math.ceil(remaining / 3_600_000);
   if (hours < 24) return `${hours} ${hours === 1 ? "hour" : "hours"} left`;
@@ -75,7 +75,7 @@ export function trialTimeLeft(value: string | null, now: number) {
 export type PlanAction = "checkout" | "portal";
 
 export function planAction(plan: VisiblePlan): PlanAction | null {
-  if (plan.status === "cancelled" && plan.access === "paused") return "checkout";
+  if (plan.status === "cancelled" && !plan.has_cloud) return "checkout";
   if (plan.status === "active" || plan.status === "cancelled" || plan.status === "past_due") return plan.has_portal ? "portal" : null;
   return "checkout";
 }

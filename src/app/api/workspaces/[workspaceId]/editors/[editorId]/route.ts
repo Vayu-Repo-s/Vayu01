@@ -1,6 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { apiError, crossOriginError, parseId, readJson, writeErrorResponse, type UserClient } from "@/lib/api/http";
-import { requireWritableManager } from "@/lib/billing/guard";
+import { requireWorkspaceManager, apiError, crossOriginError, parseId, readJson, writeErrorResponse, type UserClient } from "@/lib/api/http";
 import { foreignAvatarError } from "@/lib/avatars/avatars";
 import { removeUnusedAvatar } from "@/lib/avatars/cleanup";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -57,7 +56,7 @@ async function uploadedAvatar({ supabase, workspaceId, editorId }: { supabase: U
 
 export async function PATCH(request: NextRequest, { params }: Context) {
   const raw = await params;
-  const access = await requireWritableManager(raw.workspaceId);
+  const access = await requireWorkspaceManager(raw.workspaceId);
   if (access.kind === "error") return access.response;
   const { supabase, workspaceId } = access.ctx;
   const editorId = parseId(raw.editorId);
@@ -98,7 +97,7 @@ export async function DELETE(request: NextRequest, { params }: Context) {
   const refused = crossOriginError(request);
   if (refused !== null) return refused;
   const raw = await params;
-  const access = await requireWritableManager(raw.workspaceId);
+  const access = await requireWorkspaceManager(raw.workspaceId);
   if (access.kind === "error") return access.response;
   const { supabase, workspaceId } = access.ctx;
   const editorId = parseId(raw.editorId);

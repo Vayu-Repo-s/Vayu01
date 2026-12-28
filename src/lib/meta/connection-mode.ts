@@ -51,4 +51,4 @@ export function presentConnection<T extends { provider: MetaConnectionProvider }
 export const CONNECTION_COLUMNS =
   "id, workspace_id, ad_account_id, display_name, currency, timezone_name, status, last_synced_at, last_sync_error, next_sync_allowed_at, last_manual_sync_at, token_expires_at, provider";
 
-export const CSV_ONLY_MESSAGE = "This ad account is CSV-only. Import a CSV, or add an access token to use the Meta API.";
+export const CSV_ONLY_MESSAGE = "This ad account is CSV-only. Import a CSV, or use Connect Meta to sync.";

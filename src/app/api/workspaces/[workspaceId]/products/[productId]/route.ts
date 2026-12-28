@@ -1,11 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
-import {
+import { requireWorkspaceManager,
   apiError, crossOriginError,
   parseId,
   readJson,
   writeErrorResponse,
 } from "@/lib/api/http";
-import { requireWritableManager } from "@/lib/billing/guard";
 import { PRODUCT_COLUMNS, productPatchSchema } from "@/lib/workspaces/catalog";
 import { checkProductTargets } from "@/lib/workspaces/product-targets";
 
@@ -23,7 +22,7 @@ const NAME_TAKEN = "A product with this name already exists in this workspace.";
 
 export async function PATCH(request: NextRequest, { params }: Context) {
   const raw = await params;
-  const access = await requireWritableManager(raw.workspaceId);
+  const access = await requireWorkspaceManager(raw.workspaceId);
   if (access.kind === "error") return access.response;
   const { supabase, workspaceId } = access.ctx;
   const productId = parseId(raw.productId);
@@ -73,7 +72,7 @@ export async function DELETE(request: NextRequest, { params }: Context) {
   const refused = crossOriginError(request);
   if (refused !== null) return refused;
   const raw = await params;
-  const access = await requireWritableManager(raw.workspaceId);
+  const access = await requireWorkspaceManager(raw.workspaceId);
   if (access.kind === "error") return access.response;
   const { supabase, workspaceId } = access.ctx;
   const productId = parseId(raw.productId);

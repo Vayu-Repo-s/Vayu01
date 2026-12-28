@@ -1,6 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { apiError, readJson, writeErrorResponse } from "@/lib/api/http";
-import { requireWritableMember } from "@/lib/billing/guard";
+import { requireWorkspaceMember, apiError, readJson, writeErrorResponse } from "@/lib/api/http";
 import { COLUMN_FIELDS, storedOptions } from "@/lib/creative-library/library";
 import { createLibraryColumnSchema, libraryColumnSchema } from "@/lib/validation/creative-library";
 
@@ -14,7 +13,7 @@ import { createLibraryColumnSchema, libraryColumnSchema } from "@/lib/validation
 type Context = { params: Promise<{ workspaceId: string }> };
 
 export async function POST(request: NextRequest, { params }: Context) {
-  const access = await requireWritableMember((await params).workspaceId);
+  const access = await requireWorkspaceMember((await params).workspaceId);
   if (access.kind === "error") return access.response;
   const { supabase, workspaceId } = access.ctx;
   const body = await readJson(request, createLibraryColumnSchema);

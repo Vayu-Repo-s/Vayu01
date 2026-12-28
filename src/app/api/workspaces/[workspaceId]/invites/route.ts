@@ -1,6 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { apiError, readJson, requireWorkspaceManager, selectAll } from "@/lib/api/http";
-import { requireWritableManager } from "@/lib/billing/guard";
 import {
   INVITE_COLUMNS,
   createInviteArgs,
@@ -50,7 +49,7 @@ export async function GET(_request: NextRequest, { params }: Context) {
 }
 
 export async function POST(request: NextRequest, { params }: Context) {
-  const access = await requireWritableManager((await params).workspaceId);
+  const access = await requireWorkspaceManager((await params).workspaceId);
   if (access.kind === "error") return access.response;
   const { supabase, workspaceId, role } = access.ctx;
 

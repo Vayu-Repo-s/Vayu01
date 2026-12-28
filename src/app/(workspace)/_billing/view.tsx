@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Dialog } from "radix-ui";
 import type { WorkspaceRole } from "@/lib/api/http";
@@ -26,7 +26,7 @@ import {
   type VisiblePlan,
 } from "./model";
 
-import { watchBillingRefresh, WORKSPACE_PAUSED } from "./refresh";
+import { watchBillingRefresh, ASK_OWNER } from "./refresh";
 
 const BillingContext = createContext<{
   state: BillingState | null;
@@ -69,10 +69,11 @@ export function WorkspaceBilling({
   }, [workspaceId, canManage]);
 
   useEffect(() => {
+    if (!canManage) return;
     const watch = watchBillingRefresh(window, workspaceId, role === "owner", refresh);
     retryRef.current = watch.retry;
     return watch.dispose;
-  }, [refresh, role, workspaceId]);
+  }, [refresh, role, workspaceId, canManage]);
 
   return (
     <BillingContext.Provider value={{ state, workspaceId, role, failed, refresh, retry: () => retryRef.current() }}>
@@ -81,11 +82,35 @@ export function WorkspaceBilling({
   );
 }
 
+export function useCloudAccess() {
+  const billing = useContext(BillingContext);
+  const state = billing?.state;
+  if (!billing) return true;
+  if (billing.role === "editor" || !state || state.kind === "editor") return null;
+  return state.kind === "hidden" || state.plan.has_cloud;
+}
+
+export function CloudPrompt({ feature }: { feature: string }) {
+  const billing = useContext(BillingContext);
+  if (useCloudAccess() !== false) return null;
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
+      <span className="font-medium">{feature}</span>
+      <Badge variant="secondary">Vayu Cloud</Badge>
+      {billing?.role === "owner" ? (
+        <Button asChild variant="outline" size="sm">
+          <Link href="/settings#billing">Upgrade for $29/mo</Link>
+        </Button>
+      ) : <span className="text-muted-foreground">{ASK_OWNER}</span>}
+    </div>
+  );
+}
+
 const features = [
-  ["Unlimited workspaces & editors", "add your whole team with zero per-seat fees."],
-  ["Meta Ads API sync + CSV import", "automated ad metrics, attribution, and creative thumbnails."],
-  ["AI auto-classification", "automatically match ad sets to editors and products with AI."],
-  ["Managed hosting & updates", "zero Docker or DB maintenance on app.vayuagents.com."],
+  ["Unlimited workspaces", "keep each brand’s data separate."],
+  ["One-click Connect Meta & Smart Sync", "sync 1–365 days of ad history."],
+  ["AI Auto-Classify", "match ad sets to editors."],
+  ["Managed hosting & updates", "we run and maintain Vayu for you."],
 ];
 
 export function PlanCard({
@@ -111,9 +136,9 @@ export function PlanCard({
     coveredOwner &&
     (plan.status === "active" ||
       plan.status === "past_due" ||
-      (plan.status === "cancelled" && plan.access === "full"));
+      (plan.status === "cancelled" && plan.has_cloud));
   const secondOwnerNote = !plan.has_portal && (plan.status === "active" || plan.status === "past_due");
-  const promoFreeAccess = isPromoTrial(plan) && plan.access === "full";
+  const promoFreeAccess = isPromoTrial(plan);
   const promoEnd = promoFreeAccess ? formatBillingDate(plan.trial_ends_at) : null;
 
   useEffect(() => () => request.current?.abort(), []);
@@ -158,11 +183,6 @@ export function PlanCard({
             : "Flat monthly plan. Unlimited access. Cancel anytime."}
         </p>
       </div>
-      {plan.status === "trialing" && plan.access === "full" && !promoFreeAccess && (
-        <Badge variant="secondary" className="h-auto max-w-full whitespace-normal text-left">
-          3-day free trial · Unlimited access · No credit card required
-        </Badge>
-      )}
       <ul className="list-disc space-y-2 ps-5 text-sm wrap-anywhere">
         {features.map(([title, detail]) => (
           <li key={title}><strong>{title}</strong> — {detail}</li>
@@ -189,7 +209,7 @@ export function PlanCard({
       )}
       {!hideActions && error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {!hideActions && askOwner && (
-        <p className="text-sm text-muted-foreground">Only the workspace owner can upgrade. Ask them to open Settings → Billing.</p>
+        <p className="text-sm text-muted-foreground">{ASK_OWNER}</p>
       )}
       {!hideActions && action && !askOwner && (
         <div className="space-y-2">
@@ -215,10 +235,8 @@ export function PlanCard({
 
 export function BillingNotice({
   state,
-  workspaceId,
   className,
   now,
-  onSettings = false,
   checkoutReturn = "none",
 }: {
   state: BillingState | null;
@@ -228,36 +246,17 @@ export function BillingNotice({
   onSettings?: boolean;
   checkoutReturn?: CheckoutReturn;
 }) {
-  if (!state || state.kind === "hidden") return null;
-  if (state.kind === "editor") {
-    return state.access === "paused" ? (
-      <div className={cn("rounded-xl border bg-card px-4 py-3 text-sm", className)}>{WORKSPACE_PAUSED}</div>
-    ) : null;
-  }
-
+  if (state?.kind !== "manager") return null;
   const { plan } = state;
   const hideActions = isConfirmingSubscription(checkoutReturn, plan);
-  if (plan.access === "paused") {
-    return (
-      <section className={cn("min-w-0 space-y-4 rounded-xl border bg-muted/50 p-4 sm:p-5", className)}>
-        <div className="space-y-1">
-          <h2 className="font-semibold">This workspace is paused</h2>
-          <p className="text-sm text-muted-foreground">Your data is safe. You can view it while the workspace is read-only.</p>
-        </div>
-        {!onSettings && <PlanCard plan={plan} workspaceId={workspaceId} hideActions={hideActions} />}
-      </section>
-    );
-  }
-
   if (!shouldShowTrialBanner(plan, now)) return null;
   const remaining = trialTimeLeft(plan.trial_ends_at, now);
-  const promo = isPromoTrial(plan);
   return (
     <div className={cn("flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border bg-card px-4 py-3 text-sm", className)}>
-      <p><strong>{promo ? "Vayu Cloud free access" : "Free trial"}</strong>{remaining && ` · ${remaining}`}</p>
+      <p><strong>Vayu Cloud free access</strong>{remaining && ` · ${remaining}`}</p>
       {!hideActions && plan.can_subscribe && (
         <Button asChild size="sm" variant="outline">
-          <Link href="/settings#billing">{promo ? "View plan" : "Upgrade ($29/mo)"}</Link>
+          <Link href="/settings#billing">View plan</Link>
         </Button>
       )}
     </div>
@@ -266,7 +265,6 @@ export function BillingNotice({
 
 export function WorkspaceBillingNotice({ className }: { className?: string }) {
   const billing = useContext(BillingContext);
-  const onSettings = usePathname() === "/settings";
   const checkoutReturn = readCheckoutReturn(useSearchParams());
   const [now, setNow] = useState(0);
   const trialing = billing?.state?.kind === "manager" && billing.state.plan.status === "trialing";
@@ -280,7 +278,7 @@ export function WorkspaceBillingNotice({ className }: { className?: string }) {
     };
   }, [trialing]);
 
-  return billing && <BillingNotice {...billing} className={className} now={now} onSettings={onSettings} checkoutReturn={checkoutReturn} />;
+  return billing && <BillingNotice {...billing} className={className} now={now} checkoutReturn={checkoutReturn} />;
 }
 
 export function BillingSettings() {
@@ -314,10 +312,11 @@ export function NewWorkspaceDialog({ role, onBillingRequired }: {
   role: WorkspaceRole;
   onBillingRequired?: () => void;
 }) {
+  const [open, setOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
-  if (role !== "owner") return null;
+  if (role === "editor") return null;
   return (
-    <Dialog.Root>
+    <Dialog.Root open={open} onOpenChange={setOpen}>
       <Dialog.Trigger asChild>
         <Button type="button" variant="outline" className="self-start">New workspace</Button>
       </Dialog.Trigger>
@@ -335,7 +334,7 @@ export function NewWorkspaceDialog({ role, onBillingRequired }: {
             <Dialog.Close asChild><Button type="button" size="sm" variant="ghost">Close</Button></Dialog.Close>
           </div>
           <Dialog.Description className="text-sm text-muted-foreground">Name your workspace to get started.</Dialog.Description>
-          <SelfServeForm inputRef={inputRef} onBillingRequired={onBillingRequired} />
+          <SelfServeForm inputRef={inputRef} owner={role === "owner"} onUpgrade={() => setOpen(false)} onBillingRequired={onBillingRequired} />
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
@@ -404,18 +403,13 @@ export function BillingSection({
     });
   }, [attempt, confirming, refresh, timedOut]);
 
-  const trialEnd = formatBillingDate(plan.trial_ends_at);
   const periodEnd = formatBillingDate(plan.current_period_end);
-  const cancelling = (plan.status === "cancelled" && plan.access === "full")
+  const cancelling = (plan.status === "cancelled" && plan.has_cloud)
     || (plan.status === "active" && plan.cancel_at_period_end);
-  const promo = isPromoTrial(plan);
-  const status = cancelling ? (periodEnd ? `Cancels on ${periodEnd}` : "Cancelled") : {
-    active: "Active",
-    cancelled: "Cancelled",
-    expired: "Trial ended",
-    past_due: "Past due",
-    trialing: promo ? "Free access" : "Free trial",
-  }[plan.status];
+  const status = cancelling ? (periodEnd ? `Cancels on ${periodEnd}` : "Cancelled")
+    : plan.status === "past_due" ? "Past due"
+    : !plan.has_cloud ? "Free"
+    : isPromoTrial(plan) ? "Free access" : "Vayu Cloud";
 
   return (
     <section ref={section} id="billing" aria-labelledby="billing-title" className="min-w-0 scroll-mt-6 space-y-4">
@@ -423,10 +417,8 @@ export function BillingSection({
         <h2 id="billing-title" className="text-lg font-semibold">Billing</h2>
         <Badge variant="secondary">{status}</Badge>
       </div>
-      {plan.status === "trialing" && trialEnd && (
-        <p className="text-sm text-muted-foreground">
-          {promo ? `Free until ${trialEnd} — no credit card needed.` : `Trial ends ${trialEnd}.`}
-        </p>
+      {!plan.has_cloud && (
+        <p className="text-sm text-muted-foreground">Free includes one workspace, unlimited editors and CSV imports forever.</p>
       )}
       {plan.status === "active" && !cancelling && periodEnd && <p className="text-sm text-muted-foreground">Renews {periodEnd}.</p>}
       {checkoutReturn !== "none" && !incomplete && (

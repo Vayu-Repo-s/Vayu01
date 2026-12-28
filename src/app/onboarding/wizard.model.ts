@@ -159,7 +159,7 @@ export async function patchOnboardingSettings(
       error?: { code?: string; message?: string; issues?: { message?: string }[] };
     } | null;
     if (response.status === 402 && body?.error?.code === "billing_required") {
-      return { kind: "error", message: "This workspace is paused. Subscribe in Billing to save changes." };
+      return { kind: "error", message: "This feature requires Vayu Cloud. Open Settings → Billing." };
     }
     const issueMessage = body?.error?.issues?.[0]?.message;
     if (response.status === 422 && issueMessage) {
@@ -215,7 +215,7 @@ export async function startOnboardingZernioConnect(
     if (!response.ok) {
       return {
         kind: "error",
-        message: body?.error?.message ?? "Could not start Meta sign-in right now. You can connect from Settings anytime.",
+        message: response.status === 402 ? "Connect Meta requires Vayu Cloud. Upload a CSV or upgrade in Settings → Billing." : body?.error?.message ?? "Could not start Meta sign-in right now. You can connect from Settings anytime.",
       };
     }
     const safeUrl = safeZernioRedirectUrl(body?.url);

@@ -21,6 +21,7 @@ export async function OnboardingGate() {
   const email = typeof data?.claims.email === "string" ? data.claims.email : undefined;
   const memberships = await listMyMemberships(supabase, userId);
 
+  await io();
   if (memberships.length > 0) {
     const managerWorkspaceIds = memberships
       .filter((membership) => membership.role === "owner" || membership.role === "admin")
@@ -57,14 +58,14 @@ export async function OnboardingGate() {
         initialStep={2}
         initialWorkspaceId={openRow.workspace_id}
         initialDraft={initialDraft}
-        billingEnabled={false}
+        isOwner={memberships.some((m) => m.workspace_id === openRow.workspace_id && m.role === "owner")}
+        billingEnabled={isBillingEnabled()}
         email={email}
       />
     );
   }
 
   // BILLING_ENABLED is read on each request, not at build time.
-  await io();
   const billingEnabled = isBillingEnabled();
   const initialPromoOffer = billingEnabled ? await getClaimedPromoOffer() : { kind: "none" as const };
   return (

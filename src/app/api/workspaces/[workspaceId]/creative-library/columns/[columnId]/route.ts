@@ -1,6 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { apiError, crossOriginError, parseId, readJson, writeErrorResponse, type UserClient } from "@/lib/api/http";
-import { requireWritableMember } from "@/lib/billing/guard";
+import { requireWorkspaceMember, apiError, crossOriginError, parseId, readJson, writeErrorResponse, type UserClient } from "@/lib/api/http";
 import { COLUMN_FIELDS, storedOptions } from "@/lib/creative-library/library";
 import { libraryColumnSchema, updateLibraryColumnSchema } from "@/lib/validation/creative-library";
 
@@ -37,7 +36,7 @@ async function changedOrGone({ supabase, workspaceId, columnId }: { supabase: Us
 
 export async function PATCH(request: NextRequest, { params }: Context) {
   const raw = await params;
-  const access = await requireWritableMember(raw.workspaceId);
+  const access = await requireWorkspaceMember(raw.workspaceId);
   if (access.kind === "error") return access.response;
   const { supabase, workspaceId } = access.ctx;
   const columnId = parseId(raw.columnId);
@@ -68,7 +67,7 @@ export async function DELETE(request: NextRequest, { params }: Context) {
   const refused = crossOriginError(request);
   if (refused !== null) return refused;
   const raw = await params;
-  const access = await requireWritableMember(raw.workspaceId);
+  const access = await requireWorkspaceMember(raw.workspaceId);
   if (access.kind === "error") return access.response;
   const { supabase, workspaceId } = access.ctx;
   const columnId = parseId(raw.columnId);

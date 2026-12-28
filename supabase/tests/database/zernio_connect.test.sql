@@ -80,7 +80,9 @@ select is(pg_temp.err($$ insert into public.meta_connections (workspace_id, ad_a
   values (990001, 'act_1', 'zernio') $$), '42501:', 'an owner cannot insert a zernio connection');
 select is((select count(*) from public.meta_connections where provider = 'csv_only' and workspace_id = 990001), 2::bigint,
   'an owner reads provider');
+reset role; -- Seed legacy token data as the database owner.
 select is(pg_temp.err($$ select public.set_meta_token(990011, repeat('t', 40)) $$), null, 'an owner saves a token');
+set local role authenticated;
 select is((select provider::text from public.meta_connections where id = 990011), 'meta_token',
   'saving a token makes it a token connection');
 select pg_temp.sign_in(3);
@@ -185,7 +187,9 @@ select results_eq(
 reset role;
 set local role authenticated;
 select pg_temp.sign_in(1);
+reset role; -- Seed legacy token data as the database owner.
 select is(pg_temp.err($$ select public.set_meta_token(990011, repeat('t', 40)) $$), null, 'a token can replace Zernio');
+set local role authenticated;
 select is((select provider::text from public.meta_connections where id = 990011), 'meta_token', 'and wins');
 reset role;
 select results_eq(
@@ -235,7 +239,9 @@ select lives_ok($$ select * from public.connect_zernio_ad_account(990002, 'acc2'
   'W2 connects its own');
 set local role authenticated;
 select pg_temp.sign_in(1);
+reset role; -- Seed legacy token data as the database owner.
 select is(pg_temp.err($$ select public.set_meta_token(990011, repeat('t', 40)) $$), null, 'a token replaces the last one');
+set local role authenticated;
 select is(pg_temp.err($$ select private.release_unused_zernio_login(990002) $$), '42501:', 'an owner cannot let go of a login directly');
 reset role;
 select results_eq(

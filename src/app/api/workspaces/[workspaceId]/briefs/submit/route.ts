@@ -1,6 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { readJson } from "@/lib/api/http";
-import { requireWritableMember } from "@/lib/billing/guard";
+import { requireWorkspaceMember, readJson } from "@/lib/api/http";
 import { briefErrorResponse, submitEditorBriefArgs, submitEditorBriefSchema } from "@/lib/briefs/briefs";
 
 /**
@@ -26,7 +25,7 @@ import { briefErrorResponse, submitEditorBriefArgs, submitEditorBriefSchema } fr
 type Context = { params: Promise<{ workspaceId: string }> };
 
 export async function POST(request: NextRequest, { params }: Context) {
-  const access = await requireWritableMember((await params).workspaceId);
+  const access = await requireWorkspaceMember((await params).workspaceId);
   if (access.kind === "error") return access.response;
   const { supabase, workspaceId } = access.ctx;
 

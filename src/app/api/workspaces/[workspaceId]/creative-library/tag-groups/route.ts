@@ -1,6 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { apiError, readJson, writeErrorResponse } from "@/lib/api/http";
-import { requireWritableMember } from "@/lib/billing/guard";
+import { requireWorkspaceMember, apiError, readJson, writeErrorResponse } from "@/lib/api/http";
 import { TAG_GROUP_FIELDS, libraryWriteError, listTagGroups } from "@/lib/creative-library/library";
 import { createTagGroupSchema, tagGroupSchema } from "@/lib/validation/creative-library";
 
@@ -15,7 +14,7 @@ import { createTagGroupSchema, tagGroupSchema } from "@/lib/validation/creative-
 type Context = { params: Promise<{ workspaceId: string }> };
 
 export async function POST(request: NextRequest, { params }: Context) {
-  const access = await requireWritableMember((await params).workspaceId);
+  const access = await requireWorkspaceMember((await params).workspaceId);
   if (access.kind === "error") return access.response;
   const { supabase, workspaceId } = access.ctx;
   const body = await readJson(request, createTagGroupSchema);

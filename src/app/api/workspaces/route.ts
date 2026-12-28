@@ -38,13 +38,9 @@ export async function GET(request: NextRequest) {
  * POST /api/workspaces (any signed-in user with a confirmed email)
  *      Body: { name }
  *      Creates a workspace with the caller as owner and selects it. With
- *      billing off there is no limit and no plan. With billing on the first
- *      one starts the caller's only free trial; later ones are covered while
- *      that trial or a plan of theirs is live.
- *      A promo code saved by POST /api/promo/claim gives a new account the
- *      invite's free period instead. It is never swapped for the 3-day trial:
- *      a code that can't be used creates nothing and is forgotten, so the next
- *      try starts the normal trial. With billing off it is just forgotten.
+ *      billing off there is no limit. Hosted accounts can create one Free
+ *      workspace. Only Cloud allows additional workspaces. A promo cookie
+ *      can grant Cloud on first creation. Invalid codes never create anything.
  *
  * Responses: 201 { workspace_id, role: "owner", access, trial_ends_at };
  * 400 invalid body; 401 signed out; 402 billing_required (subscribe in the
@@ -84,7 +80,7 @@ export async function POST(request: NextRequest) {
       return response;
     }
     case "promo_already_claimed": {
-      const response = apiError("conflict", "This invite is for new accounts. Yours already had a free period or a plan.", {
+      const response = apiError("conflict", "This invite is only for your first workspace.", {
         reason: "promo_already_claimed",
       });
       clearPromoCookie({ request, response });
@@ -95,7 +91,7 @@ export async function POST(request: NextRequest) {
     case "email_unconfirmed":
       return apiError("forbidden", "Confirm your email first.", { reason: "email_unconfirmed" });
     case "billing_required":
-      return apiError("billing_required", "Your trial or plan has ended. Subscribe in your workspace to add another.");
+      return apiError("billing_required", "Upgrade to Vayu Cloud for unlimited workspaces.", { reason: "workspace_limit_reached" });
     case "invalid_name":
       return apiError("invalid_request", "Enter a workspace name of 1 to 120 characters.");
     case "error":

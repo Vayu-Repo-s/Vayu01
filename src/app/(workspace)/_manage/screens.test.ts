@@ -204,7 +204,7 @@ describe("management screens redesign", () => {
     expect(html).toContain('id="settings-panel-accounts"');
     expect(html).toContain('id="settings-panel-csv"');
     expect(html).toContain('id="settings-panel-scoring"');
-    expect(html).toContain("Connect account");
+    expect(html).toContain("Add CSV-only account");
     expect(html).toContain('type="hidden" name="workspace_id" value="7"');
     expect(metaConnectionTestPayload(1, 7)).toEqual({ connection_id: 1, workspace_id: 7 });
     expect(metaSyncPayload(1, 7)).toEqual({ connection_id: 1, workspace_id: 7 });
@@ -321,13 +321,13 @@ describe("management screens redesign", () => {
     });
 
     const html = renderToStaticMarkup(createElement(Setup, { workspace: 7, base: "/api/workspaces/7" }));
-    expect(html).toContain("CSV-only (Pilot · No token)");
-    expect(html).toContain("Meta API (Own brand)");
+    expect(html).toContain("Add CSV-only Meta ad account");
+    expect(html).not.toContain("Meta API (Own brand)");
     expect(html).toContain("Add CSV-only account");
     expect(html).toContain('name="ad_account_id"');
     expect(html).toContain('name="display_name"');
     expect(html).not.toContain('name="access_token"');
-    expect(html).toContain("linked manually in Assign");
+    expect(html).toContain("Link ads manually in Assign");
   });
 
   it("drives account controls from capabilities and never shows never_synced as a fault for CSV-only", () => {

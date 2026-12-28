@@ -42,6 +42,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", fetchSpy);
 });
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
 
@@ -57,16 +58,11 @@ const save = (body: unknown) => postConnection(json("/api/meta/connections", bod
 function account({
   secretId,
   role = "owner",
-  tokenResult = ok(null),
-}: { secretId?: string | null; role?: string | null; tokenResult?: FakeResult } = {}) {
+}: { secretId?: string | null; role?: string | null } = {}) {
   let saved: string | null | undefined = secretId;
   state.user = createFakeSupabase({
     respond: (call: FakeCall) => {
       if (call.table === "workspace_members") return ok(role === null ? null : { role });
-      if (call.table === "set_meta_token") {
-        if (tokenResult.error === null) saved = SECRET_ID;
-        return tokenResult;
-      }
       if (call.table !== "meta_connections") return ok(null);
       if (call.op === "insert") saved = null;
       return ok(saved === undefined ? null : row(saved));
@@ -144,38 +140,12 @@ describe("POST /api/meta/connections, CSV-only", () => {
   });
 });
 
-describe("POST /api/meta/connections, token path", () => {
-  it.each([{}, { mode: "api" }])("still creates a token account (%o)", async (extra) => {
-    const user = account();
-    const response = await save({ workspace_id: 10, ad_account_id: "123", access_token: TOKEN, ...extra });
-    expect(response.status).toBe(201);
-    const text = await response.text();
-    expect(JSON.parse(text)).toMatchObject({ connection: { has_token: true, mode: "api", capabilities: API_CAPABILITIES } });
-    expect(text).not.toContain(TOKEN);
-    expect(text).not.toContain(SECRET_ID);
-    expect(writes(user).map((c) => c.table)).toEqual(["meta_connections", "set_meta_token"]);
-  });
-
-  it("adds a token to a CSV-only account on the same row", async () => {
-    const user = account({ secretId: null });
-    const response = await save({ workspace_id: 10, ad_account_id: "123", access_token: TOKEN });
-    expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ connection: { id: 1, mode: "api" } });
-    expect(writes(user).map((c) => [c.table, c.op])).toEqual([["set_meta_token", "rpc"]]);
-  });
-
-  it("keeps the CSV-only account and its history when saving that token fails", async () => {
-    const user = account({ secretId: null, tokenResult: fail("vault down") });
-    const response = await save({ workspace_id: 10, ad_account_id: "123", access_token: TOKEN });
-    expect(response.status).toBeGreaterThanOrEqual(400);
-    expect(user.calls.some((c) => c.op === "delete")).toBe(false);
-  });
-
-  it("400s mode api on a CSV-only account without a token", async () => {
-    const user = account({ secretId: null });
-    expect((await save({ ...CSV_BODY, mode: "api", display_name: "X" })).status).toBe(400);
-    expect(writes(user)).toEqual([]);
-  });
+it.each([{}, { mode: "api" }])("rejects a pasted token %o", async (extra) => {
+  const user = account({ secretId: null });
+  const response = await save({ workspace_id: 10, ad_account_id: "123", access_token: TOKEN, ...extra });
+  expect(response.status).toBe(400);
+  expect(await response.text()).not.toContain(TOKEN);
+  expect(writes(user)).toEqual([]);
 });
 
 describe("GET /api/meta/connections", () => {
@@ -217,6 +187,7 @@ describe("GET /api/meta/connections", () => {
 });
 
 describe("API actions on a CSV-only account", () => {
+  beforeEach(() => { vi.stubEnv("BILLING_ENABLED", "false"); });
   it.each([
     ["sync", () => postSync(json("/api/meta/sync", { connection_id: 1 }))],
     ["test", () => postTest(json("/api/meta/connections/test", { connection_id: 1 }))],

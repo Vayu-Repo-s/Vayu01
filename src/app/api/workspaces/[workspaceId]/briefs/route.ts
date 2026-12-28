@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import {
+import { requireWorkspaceManager,
   apiError,
   databaseRuleError,
   parseId,
@@ -7,7 +7,6 @@ import {
   requireWorkspaceMember,
   selectAll,
 } from "@/lib/api/http";
-import { requireWritableManager } from "@/lib/billing/guard";
 import { BRIEF_COLUMNS, briefErrorResponse, briefStatusSchema, createBriefSchema } from "@/lib/briefs/briefs";
 import { editorRoleSchema } from "@/lib/connect/links";
 
@@ -64,7 +63,7 @@ export async function GET(request: NextRequest, { params }: Context) {
 }
 
 export async function POST(request: NextRequest, { params }: Context) {
-  const access = await requireWritableManager((await params).workspaceId);
+  const access = await requireWorkspaceManager((await params).workspaceId);
   if (access.kind === "error") return access.response;
   const { supabase, workspaceId } = access.ctx;
 

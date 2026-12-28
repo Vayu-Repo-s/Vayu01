@@ -36,6 +36,7 @@ const post = (workspaceId: string | number = WS) =>
   });
 
 beforeEach(() => {
+  vi.stubEnv("BILLING_ENABLED", "false");
   state.adminCreated = 0;
   state.admin = createFakeSupabase({
     respond: (call) => {

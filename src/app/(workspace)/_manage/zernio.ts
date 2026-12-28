@@ -52,15 +52,15 @@ const ZERNIO_ERROR_COPY: Record<ZernioConnectError, string> = {
   no_facebook_pages:
     "Your Facebook account needs at least one Facebook Page before Meta lets you connect ad accounts.",
   no_ad_accounts:
-    "Meta didn't share any ad accounts. Make sure your Facebook login has a Meta business portfolio, try again and select an ad account in Facebook's window, or use a manual token or CSV import.",
+    "Meta didn't share any ad accounts. Make sure your Facebook login has a Meta business portfolio, try again and select an ad account in Facebook's window, or use CSV import.",
   reconnect_mismatch:
     "That Facebook account doesn't share any ad accounts with the current Meta login. Disconnect first, then connect again.",
   state_invalid: "That Meta sign-in session expired or did not match. Click Connect Meta to try again.",
   forbidden: "You don't have permission to connect Meta accounts in this workspace.",
-  billing_required: "This workspace's plan is paused. Resume billing before connecting a Meta ad account.",
+  billing_required: "Connect Meta requires Vayu Cloud. Ask the workspace owner to open Settings → Billing.",
   reconnect_required: "Your Meta sign-in needs to be refreshed. Click Reconnect to sign in again.",
   unavailable:
-    "Connect Meta is temporarily unavailable. Try again shortly, or use a manual token or CSV import.",
+    "Connect Meta is temporarily unavailable. Try again shortly, or use CSV import.",
   connect_failed: "Could not finish connecting to Meta. Try again.",
 };
 

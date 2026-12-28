@@ -1,3 +1,4 @@
+import { requireActiveBilling } from "@/lib/billing/guard";
 import { NextResponse, type NextRequest } from "next/server";
 import { apiError, parseId, requireManager, requireUser } from "@/lib/api/http";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -23,6 +24,8 @@ export async function GET(request: NextRequest) {
   const { supabase, userId } = auth;
   const manager = await requireManager({ supabase, userId, workspaceId });
   if (manager.kind === "error") return manager.response;
+  const denied = await requireActiveBilling({ supabase, workspaceId });
+  if (denied) return denied;
   const apiKey = getZernioApiKey();
   if (apiKey === null) return zernioDisabledResponse();
 

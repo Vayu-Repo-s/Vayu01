@@ -1,6 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { apiError, parseId, readJson, requireWorkspaceMember } from "@/lib/api/http";
-import { requireWritableManager } from "@/lib/billing/guard";
+import { requireWorkspaceManager, apiError, parseId, readJson, requireWorkspaceMember } from "@/lib/api/http";
 import { BRIEF_COLUMNS, REVISION_COLUMNS, briefErrorResponse, patchBriefSchema } from "@/lib/briefs/briefs";
 
 /**
@@ -42,7 +41,7 @@ export async function GET(_request: NextRequest, { params }: Context) {
 
 export async function PATCH(request: NextRequest, { params }: Context) {
   const raw = await params;
-  const access = await requireWritableManager(raw.workspaceId);
+  const access = await requireWorkspaceManager(raw.workspaceId);
   if (access.kind === "error") return access.response;
   const { supabase, workspaceId } = access.ctx;
   const briefId = parseId(raw.briefId);

@@ -6,13 +6,8 @@ import { checkPromoCode } from "@/lib/promo/promo";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 /**
- * Creating a workspace: any signed-in user with a confirmed email, as often as
- * they like.
- *   - billing off (self-hosted): free, with no limit;
- *   - billing on: the first one starts the user's only 3-day trial, later ones
- *     are covered while that trial or a plan of theirs is live. A promo code
- *     gives a new account a longer free period instead; one that can't be used
- *     is refused, never swapped for the 3-day trial.
+ * Hosted accounts can create one Free workspace. Cloud allows more.
+ * A promo can only be redeemed on first creation. Self-hosting is unlimited.
  */
 
 export const createWorkspaceSchema = z.strictObject({
@@ -29,12 +24,12 @@ const selfServeSchema = z.tuple([
   z.object({
     workspace_id: workspaceIdSchema,
     trial_ends_at: z.iso.datetime({ offset: true }).nullable(),
-    access: z.enum(["full", "paused"]),
+    access: z.literal("full"),
   }),
 ]);
 
 export type CreateWorkspaceResult =
-  | { kind: "created"; workspaceId: number; access: "full" | "paused"; trialEndsAt: string | null }
+  | { kind: "created"; workspaceId: number; access: "full"; trialEndsAt: string | null }
   | { kind: "email_unconfirmed" }
   | { kind: "billing_required" }
   | { kind: "invalid_name" }

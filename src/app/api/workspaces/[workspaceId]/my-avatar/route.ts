@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import { apiError, crossOriginError, parseId, requireMember, requireUser, type UserClient } from "@/lib/api/http";
-import { requireActiveBilling } from "@/lib/billing/guard";
 import { removeUnusedAvatar } from "@/lib/avatars/cleanup";
 import { storeAvatar } from "@/lib/avatars/store";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -20,8 +19,6 @@ async function ownProfile(request: Request, { params }: Context) {
   const { supabase, userId } = auth;
   const member = await requireMember({ supabase, userId, workspaceId });
   if (member.kind === "error") return member.response;
-  const paused = await requireActiveBilling({ supabase, workspaceId });
-  if (paused !== null) return paused;
   return { supabase, workspaceId, userId };
 }
 

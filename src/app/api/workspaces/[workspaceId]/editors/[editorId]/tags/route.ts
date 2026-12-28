@@ -1,6 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { apiError, parseId, readJson, requireWorkspaceManager, writeErrorResponse } from "@/lib/api/http";
-import { requireWritableManager } from "@/lib/billing/guard";
 import { TAG_COLUMNS, findWorkspaceEditor, listEditorTags, listHiddenAutoTags, setHiddenAutoTag } from "@/lib/tags/feedback-tags";
 import { createFeedbackTagSchema, feedbackTagSchema, setHiddenAutoTagSchema } from "@/lib/validation/feedback-tag";
 
@@ -53,7 +52,7 @@ export async function GET(_request: NextRequest, { params }: Context) {
 
 export async function POST(request: NextRequest, { params }: Context) {
   const raw = await params;
-  const access = await requireWritableManager(raw.workspaceId);
+  const access = await requireWorkspaceManager(raw.workspaceId);
   if (access.kind === "error") return access.response;
   const { supabase, workspaceId } = access.ctx;
   const editorId = parseId(raw.editorId);
@@ -84,7 +83,7 @@ export async function POST(request: NextRequest, { params }: Context) {
 
 export async function PUT(request: NextRequest, { params }: Context) {
   const raw = await params;
-  const access = await requireWritableManager(raw.workspaceId);
+  const access = await requireWorkspaceManager(raw.workspaceId);
   if (access.kind === "error") return access.response;
   const { supabase, workspaceId } = access.ctx;
   const editorId = parseId(raw.editorId);

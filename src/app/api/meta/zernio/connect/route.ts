@@ -40,8 +40,8 @@ export async function POST(request: NextRequest) {
 
   const manager = await requireManager({ supabase, userId, workspaceId });
   if (manager.kind === "error") return manager.response;
-  const paused = await requireActiveBilling({ supabase, workspaceId });
-  if (paused !== null) return paused;
+  const denied = await requireActiveBilling({ supabase, workspaceId });
+  if (denied !== null) return denied;
   const apiKey = getZernioApiKey();
   if (apiKey === null) return zernioDisabledResponse();
 

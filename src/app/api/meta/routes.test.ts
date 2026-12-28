@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFakeSupabase, fail, ok, type FakeCall, type FakeClient, type FakeResult } from "@/test/fake-supabase";
 
 const state = vi.hoisted((): { user: FakeClient | null; admin: FakeClient | null } => ({ user: null, admin: null }));
@@ -28,11 +28,13 @@ function json(url: string, body: unknown) {
   });
 }
 
-const CONNECTION_BODY = { workspace_id: 10, ad_account_id: "act_123", access_token: "x".repeat(40) };
+const CONNECTION_BODY = { workspace_id: 10, ad_account_id: "act_123", mode: "csv_only" };
 
 beforeEach(() => {
   state.admin = createFakeSupabase({ respond: () => ok([]) });
 });
+
+afterEach(() => vi.unstubAllEnvs());
 
 describe("route auth and role checks", () => {
   it("401s without a session", async () => {
@@ -111,6 +113,7 @@ describe("route auth and role checks", () => {
   });
 
   it("500s Sync now when stale-run reconciliation fails, without claiming", async () => {
+    vi.stubEnv("BILLING_ENABLED", "false");
     userClient(() => ok({ id: 1, workspace_id: 10, ad_account_id: "act_123", currency: "INR", status: "ok" }));
     state.admin = createFakeSupabase({ respond: () => fail("db down") });
     const response = await postSync(json("/api/meta/sync", { connection_id: 1 }));
@@ -259,6 +262,7 @@ describe("GET /api/meta/connections hydration fields", () => {
 });
 
 describe("POST /api/meta/sync cooldown while days are missing", () => {
+  beforeEach(() => { vi.stubEnv("BILLING_ENABLED", "false"); });
   const minutesFromNow = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
 
   /** `synced` of the 30 days in the window were read; the claim finds no row, so the route explains why. */

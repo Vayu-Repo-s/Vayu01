@@ -10,7 +10,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 
 /**
  * Promo invites (migration 20261225120543_promo_invites): a link that gives a
- * new account a longer free period instead of the 3-day trial.
+ * new account Vayu Cloud for the duration of the invite.
  *
  * Looking a code up never uses it, so link previews are harmless. The code
  * waits in a cookie through sign-up, and only creating the first workspace

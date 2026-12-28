@@ -18,7 +18,7 @@ type PromoOfferView = Exclude<ClaimedPromoState, { kind: "none" }>;
 
 const OFFER_PERKS = [
   "Unlimited workspaces & editors — zero per-seat fees",
-  "Meta Ads API sync, CSV import & AI classification",
+  "Connect Meta, Smart Sync & AI Auto-Classify",
   "Applies automatically when you create your workspace",
 ] as const;
 
@@ -189,7 +189,7 @@ export function ClaimView({
             </Button>
           )}
           <Button asChild>
-            <Link href="/login">Sign in or start a free trial</Link>
+            <Link href="/login">Sign in or get started free with CSV</Link>
           </Button>
         </div>
       )}

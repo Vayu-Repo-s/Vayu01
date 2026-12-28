@@ -7,7 +7,6 @@ import {
   selectAll,
   writeErrorResponse,
 } from "@/lib/api/http";
-import { requireWritableManager } from "@/lib/billing/guard";
 import { PRODUCT_COLUMNS, productCreateSchema } from "@/lib/workspaces/catalog";
 import { checkProductTargets } from "@/lib/workspaces/product-targets";
 
@@ -41,7 +40,7 @@ export async function GET(request: NextRequest, { params }: Context) {
 }
 
 export async function POST(request: NextRequest, { params }: Context) {
-  const access = await requireWritableManager((await params).workspaceId);
+  const access = await requireWorkspaceManager((await params).workspaceId);
   if (access.kind === "error") return access.response;
   const { supabase, workspaceId } = access.ctx;
 

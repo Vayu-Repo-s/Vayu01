@@ -18,7 +18,7 @@ describe("submitWorkspace", () => {
   });
 
   it.each([
-    [402, { code: "billing_required" }, "trial or plan has ended"],
+    [402, { code: "billing_required", reason: "workspace_limit_reached" }, "unlimited workspaces"],
     [403, { reason: "email_unconfirmed" }, "Confirm your email address"],
     [500, { code: "server_error" }, "Please try again"],
   ] as const)("explains HTTP %s", async (status, error, expected) => {

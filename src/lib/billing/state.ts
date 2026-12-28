@@ -3,20 +3,21 @@ import { z } from "zod";
 import type { UserClient } from "@/lib/api/http";
 
 /**
- * A workspace's billing state, from get_workspace_billing (migration
- * 20261225120543_promo_invites). An editor's row has `access` and NULLs.
+ * A workspace's billing state, from get_workspace_billing_v2 (migration
+ * 20261228094729_freemium_cloud). An editor's row has `access` and NULLs.
  */
 
 export const BILLING_STATUSES = ["trialing", "active", "past_due", "cancelled", "expired"] as const;
 export type BillingStatus = (typeof BILLING_STATUSES)[number];
-export type BillingAccess = "full" | "paused";
-/** Where the free period comes from: the 3-day trial or a promo invite. */
+export type BillingAccess = "full";
+/** Only promo dates grant Cloud. Standard is a legacy database value. */
 export const TRIAL_SOURCES = ["standard", "promo"] as const;
 
-const accessSchema = z.enum(["full", "paused"]);
+const accessSchema = z.literal("full");
 const timestampSchema = z.iso.datetime({ offset: true });
 
 const managerRowSchema = z.strictObject({
+  has_cloud: z.boolean(),
   can_manage: z.literal(true),
   access: accessSchema,
   billed: z.boolean(),
@@ -32,6 +33,7 @@ const managerRowSchema = z.strictObject({
 
 /** Anything but NULL beside `access` is a leak, and fails the parse. */
 const editorRowSchema = z.strictObject({
+  has_cloud: z.null(),
   can_manage: z.null(),
   access: accessSchema,
   billed: z.null(),
@@ -61,7 +63,7 @@ export async function getBillingState({
   supabase: UserClient;
   workspaceId: number;
 }): Promise<BillingState> {
-  const { data, error } = await supabase.rpc("get_workspace_billing", { p_workspace_id: workspaceId });
+  const { data, error } = await supabase.rpc("get_workspace_billing_v2", { p_workspace_id: workspaceId });
   if (error) return { kind: error.code === "P0002" ? "not_found" : "error" };
   const parsed = rowsSchema.safeParse(data);
   if (!parsed.success) return { kind: "error" };

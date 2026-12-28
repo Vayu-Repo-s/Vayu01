@@ -3,7 +3,7 @@ import { isBillingRequired, pausedWriteMessage } from "../_billing/refresh";
 import { z } from "zod";
 import type { EditorRole, LinkScope } from "@/lib/connect/ad-tree";
 import type { Suggestion } from "@/lib/connect/suggestions";
-import { CSV_ONLY_MESSAGE, type MetaConnectionMode } from "@/lib/meta/connection-mode";
+import { CSV_ONLY_MESSAGE } from "@/lib/meta/connection-mode";
 import { roles } from "../_analytics/model";
 export type Editor = {
   id: number;
@@ -169,7 +169,6 @@ export function classifySummary(body: unknown): string {
 export function connectionBody(
   data: FormData,
   workspace: number,
-  mode?: MetaConnectionMode,
 ) {
   const displayName = textField(data, "display_name");
   const currency = textField(data, "currency");
@@ -179,15 +178,7 @@ export function connectionBody(
     ...(displayName ? { display_name: displayName } : {}),
     ...(currency ? { currency } : {}),
   };
-  if (mode === "csv_only") {
-    return { ...base, mode: "csv_only" as const };
-  }
-  const token = textField(data, "access_token");
-  return {
-    ...base,
-    ...(mode ? { mode } : {}),
-    ...(token ? { access_token: token } : {}),
-  };
+  return { ...base, mode: "csv_only" as const };
 }
 export function settingsPatch(data: FormData, original: Record<string, unknown>) {
   const changes: Record<string, number | string | null> = {};
@@ -271,7 +262,7 @@ export function problem(
   { retryAfter, now = Date.now(), canManage = false }: { retryAfter?: string | null; now?: number; canManage?: boolean } = {},
 ) {
   if (status === 401) return "Your session expired. Sign in again.";
-  if (isBillingRequired(status, error)) return pausedWriteMessage(canManage);
+  if (isBillingRequired(status, error)) return pausedWriteMessage(canManage, error?.reason);
   if (error?.reason === "billing_changed") return "Billing changed. Review the workspace and try again.";
   if (error?.reason === "password_throttled") return "Too many password attempts. Wait a few minutes and try again.";
   if (error?.reason === "password_incorrect") return "That password is incorrect. Try again.";
@@ -290,7 +281,7 @@ export function problem(
   if (status === 409 && error?.reason === "api_account_exists") {
     return (
       error.message ||
-      "This ad account already has a saved access token. You can import a CSV into it as it is."
+      "This ad account is already connected to Meta. You can import a CSV into it as it is."
     );
   }
   if (status === 409 && error?.reason === "wrong_ad_account") {
@@ -356,7 +347,7 @@ export function problem(
   if (status === 503 && error?.reason === "zernio_unavailable") {
     return error.message || "Connect Meta is temporarily unavailable. Try again shortly.";
   }
-  if (secret) return "Could not save the account. Check the account ID, currency and access token.";
+  if (secret) return "Could not save the account. Check the account ID and currency.";
   if (status === 422 && error?.issues?.length === 1 && error.issues[0]?.path === "editor_spend_currency") {
     return "Choose the currency for your monthly editor spend.";
   }

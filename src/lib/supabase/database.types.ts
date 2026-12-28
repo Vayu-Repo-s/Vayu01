@@ -1936,6 +1936,22 @@ export type Database = {
           trial_source: string
         }[]
       }
+      get_workspace_billing_v2: {
+        Args: { p_workspace_id: number }
+        Returns: {
+          access: string
+          billed: boolean
+          billed_in_other_workspace: boolean
+          can_manage: boolean
+          cancel_at_period_end: boolean
+          current_period_end: string
+          has_cloud: boolean
+          has_portal: boolean
+          status: string
+          trial_ends_at: string
+          trial_source: string
+        }[]
+      }
       get_workspace_leaderboard: {
         Args: {
           p_date_from: string

@@ -1,6 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { apiError, crossOriginError, parseId, readJson, writeErrorResponse } from "@/lib/api/http";
-import { requireWritableMember } from "@/lib/billing/guard";
+import { requireWorkspaceMember, apiError, crossOriginError, parseId, readJson, writeErrorResponse } from "@/lib/api/http";
 import { TAG_GROUP_FIELDS } from "@/lib/creative-library/library";
 import { tagGroupSchema, updateTagGroupSchema } from "@/lib/validation/creative-library";
 
@@ -17,7 +16,7 @@ const notFound = () => apiError("not_found", "Tag group not found.");
 
 export async function PATCH(request: NextRequest, { params }: Context) {
   const raw = await params;
-  const access = await requireWritableMember(raw.workspaceId);
+  const access = await requireWorkspaceMember(raw.workspaceId);
   if (access.kind === "error") return access.response;
   const { supabase, workspaceId } = access.ctx;
   const groupId = parseId(raw.groupId);
@@ -47,7 +46,7 @@ export async function DELETE(request: NextRequest, { params }: Context) {
   const refused = crossOriginError(request);
   if (refused !== null) return refused;
   const raw = await params;
-  const access = await requireWritableMember(raw.workspaceId);
+  const access = await requireWorkspaceMember(raw.workspaceId);
   if (access.kind === "error") return access.response;
   const { supabase, workspaceId } = access.ctx;
   const groupId = parseId(raw.groupId);

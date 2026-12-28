@@ -1,5 +1,6 @@
 "use client";
 
+import { CloudPrompt, useCloudAccess } from "../_billing/view";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight, Film, Link2, ScanSearch, Search } from "lucide-react";
@@ -265,6 +266,7 @@ export function AssignForm({
 }
 
 export function Connect({ base, role }: { base: string; role?: WorkspaceRole }) {
+  const cloud = useCloudAccess();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const { data, notice, reload } = useResource(base, readTree);
@@ -379,7 +381,8 @@ export function Connect({ base, role }: { base: string; role?: WorkspaceRole }) 
             {matches.length} {matches.length === 1 ? "item" : "items"}
           </span>
         )}
-        <Button
+        <CloudPrompt feature="AI Auto-Classify" />
+        {cloud && <Button
           size="sm"
           variant="outline"
           disabled={action.busy}
@@ -388,7 +391,7 @@ export function Connect({ base, role }: { base: string; role?: WorkspaceRole }) 
         >
           <ScanSearch aria-hidden size={14} />
           Auto-classify ad sets
-        </Button>
+        </Button>}
         <FilterPopover
           label="Filter creative assignments"
           active={Number(scope !== "ad") + Number(filter !== "all") + Number(normalizedSearch !== "")}

@@ -31,7 +31,6 @@ let role: string | null;
 let userId: string | null;
 let billing: "full" | "paused";
 let rpc: (call: FakeCall) => FakeResult | undefined;
-let token: (call: FakeCall) => FakeResult;
 
 const eq = (call: FakeCall, column: string): unknown => call.filters.find((f) => f.method === "eq" && f.args[0] === column)?.args[1];
 const field = (value: unknown, key: string): unknown => (value !== null && typeof value === "object" ? Reflect.get(value, key) : undefined);
@@ -45,16 +44,15 @@ function databases() {
   state.user = createFakeSupabase({
     userId,
     respond: (call) => {
-      if (call.table === "set_meta_token") return token(call);
       if (call.table === "ads") return { data: null, error: null, count: 0 };
       if (call.table === "workspace_settings") return ok({ meta_sync_days: 30, purchase_action_type: "omni_purchase" });
       if (call.table === "meta_synced_days") return { data: null, error: null, count: 7 };
       if (call.table === "sync_runs") return ok([]);
       if (call.table === "workspace_members") return ok(eq(call, "workspace_id") === 10 && role !== null ? { role } : null);
-      if (call.table === "get_workspace_billing") {
+      if (call.table === "get_workspace_billing_v2") {
         return ok([
           {
-            access: billing, can_manage: true, billed: true, status: billing === "full" ? "active" : "expired", trial_ends_at: null,
+            access: "full", has_cloud: billing === "full", can_manage: true, billed: true, status: billing === "full" ? "active" : "expired", trial_ends_at: null,
             current_period_end: null, cancel_at_period_end: false, has_portal: false, billed_in_other_workspace: false,
           },
         ]);
@@ -138,7 +136,6 @@ beforeEach(() => {
   userId = "user-1";
   billing = "full";
   rpc = () => undefined;
-  token = () => ok(null);
   vi.stubEnv("ZERNIO_API_KEY", KEY);
   vi.stubEnv("APP_URL", APP);
   vi.stubEnv("BILLING_ENABLED", "true");
@@ -645,38 +642,8 @@ describe("a login that still has to be removed", () => {
 });
 
 describe("a pasted token over a Connect Meta account", () => {
-  /** set_meta_token: with the workspace's last Connect Meta account, the login is let go. */
-  const replacing = (last: boolean) => () => {
-    Object.assign(connections[0] ?? {}, { provider: "meta_token" });
-    if (last) Object.assign(bindings.get(10) ?? {}, { zernio_account_id: null, removing_account_id: "loginA" });
-    return ok(null);
-  };
-
-  it("removes the login the last one used", async () => {
-    token = replacing(true);
-    const response = await runSaveToken();
-    expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ zernio_access_removed: true, connection: { provider: "meta_token" } });
-    expect(zernio.calls.map((c) => [c.method, c.path])).toEqual([["DELETE", "/accounts/loginA"]]);
-    expect(bindings.get(10)?.removing_account_id).toBeNull();
-    expectOnlyOwnIds();
-  });
-
-  it("keeps the token and leaves the removal waiting when Zernio fails", async () => {
-    token = replacing(true);
-    useZernio(() => ({ status: 500, body: {} }));
-    const response = await runSaveToken();
-    expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ zernio_access_removed: false, connection: { provider: "meta_token" } });
-    expect(await (await runList()).json()).toMatchObject({ zernio_pending_removal: true });
-  });
-
-  it("removes nothing while another account uses the login, or when no token was sent or saved", async () => {
-    expect(await (await runSaveToken({ access_token: undefined, display_name: "Shop" })).json()).toMatchObject({ zernio_access_removed: null });
-    token = () => ({ data: null, error: { message: "internal detail", code: "XX000" } });
-    expect((await runSaveToken()).status).toBe(500);
-    token = replacing(false);
-    expect(await (await runSaveToken()).json()).toMatchObject({ zernio_access_removed: null });
+  it("rejects tokens without removing a login", async () => {
+    expect((await runSaveToken()).status).toBe(400);
     expect(zernio.calls).toEqual([]);
   });
 });

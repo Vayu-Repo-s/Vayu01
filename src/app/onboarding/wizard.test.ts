@@ -50,7 +50,7 @@ describe("onboarding wizard model", () => {
     const alreadyClaimed = await createWorkspace("Acme", signal);
     expect(alreadyClaimed).toEqual({
       kind: "error",
-      message: expect.stringContaining("already used a free trial or invite offer"),
+      message: expect.stringContaining("already used an invite offer"),
       promoCleared: true,
     });
     expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -227,7 +227,7 @@ describe("OnboardingWizard markup", () => {
     );
     expect(unavailable).toContain("This invite has already been used.");
     expect(unavailable).toContain("Dismiss");
-    expect(unavailable).toContain("3-day free trial");
+    expect(unavailable).toContain("Free with CSV");
   });
 });
 

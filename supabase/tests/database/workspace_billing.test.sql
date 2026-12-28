@@ -1,15 +1,15 @@
 -- pgTAP: migration 20261223175727_workspace_billing.
 --   - privileges: no client reads or writes the rows (Migration 27), server
 --     RPCs are service_role only;
---   - get_workspace_billing: an editor gets `access` only; no row = full access;
---   - self-serve creation: one trial per user (also after the workspace is
+--   - get_workspace_billing_v2: an editor gets `access` only; no row = full access;
+--   - self-serve creation: one Free workspace per user (also after the workspace is
 --     deleted), account-wide coverage and its limits;
 --   - webhook events: exactly once, order, status mapping, adoption rules;
 --   - a new subscription needs an unused checkout nonce of that workspace.
 -- Two-session races: supabase/tests/races/workspace_billing.sh.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(96);
+select plan(101);
 
 -- 'SQLSTATE:HINT' of the error a statement raises, or NULL when it succeeds.
 create function pg_temp.error_hint(stmt text)
@@ -81,8 +81,8 @@ returns text language plpgsql as $$
 declare r record;
 begin
   perform pg_temp.sign_in(p_user);
-  select * into r from public.get_workspace_billing((select id from made where name = p_ws));
-  return concat_ws('/', r.access, coalesce(r.status, '-'), r.billed_in_other_workspace);
+  select * into r from public.get_workspace_billing_v2((select id from made where name = p_ws));
+  return concat_ws('/', case when r.has_cloud then 'cloud' else 'free' end, coalesce(r.status, '-'), r.billed_in_other_workspace);
 end;
 $$;
 
@@ -98,8 +98,8 @@ from unnest(array[
   'public.create_self_serve_workspace(uuid, text, text)',
   'public.apply_billing_event(text, text, timestamptz, text, text, text, text, text, boolean, bigint, timestamptz, timestamptz, text)',
   'public.create_billing_checkout_nonce(bigint, uuid)']) f;
-select ok(has_function_privilege('authenticated', 'public.get_workspace_billing(bigint)', 'execute')
-      and not has_function_privilege('anon', 'public.get_workspace_billing(bigint)', 'execute'),
+select ok(has_function_privilege('authenticated', 'public.get_workspace_billing_v2(bigint)', 'execute')
+      and not has_function_privilege('anon', 'public.get_workspace_billing_v2(bigint)', 'execute'),
   'only signed-in users read a billing state');
 select ok(
   bool_and(not has_function_privilege('authenticated', f, 'execute') and not has_function_privilege('anon', f, 'execute')),
@@ -139,16 +139,16 @@ select is((select count(*) from private.user_trial_claims where user_id::text li
   'a refusal never uses up the trial');
 
 -- ===========================================================================
--- 3. First workspace: a 3-day trial
+-- 3. First workspace: Free
 -- ===========================================================================
 insert into made select 'a', workspace_id from public.create_self_serve_workspace('00000000-0000-4000-8000-000000970001', ' Brand A ');
 select is((select name from public.workspaces where id = (select id from made where name = 'a')), 'Brand A', 'the name is trimmed');
 select is((select role::text from public.workspace_members where workspace_id = (select id from made where name = 'a')), 'owner', 'the creator owns it');
 select is((select count(*) from public.workspace_settings where workspace_id = (select id from made where name = 'a')), 1::bigint, 'default settings exist');
 select is((select trial_ends_at - trial_started_at from public.workspace_billing where workspace_id = (select id from made where name = 'a')),
-  interval '72 hours', 'the trial lasts 72 hours');
+  null::interval, 'no trial dates');
 select is((select workspace_id from private.user_trial_claims where user_id = '00000000-0000-4000-8000-000000970001'),
-  (select id from made where name = 'a'), 'the claim names the workspace');
+  null::bigint, 'Free consumes no claim');
 reset role;
 insert into public.workspace_members (workspace_id, user_id, role)
 select id, u::uuid, r::public.workspace_role from made,
@@ -164,18 +164,18 @@ select is(pg_temp.error_code('select dodo_customer_id from public.workspace_bill
 select pg_temp.sign_in('00000000-0000-4000-8000-000000970002');
 select is(pg_temp.error_code('select dodo_customer_id from public.workspace_billing'), '42501', 'nor can an admin');
 select is((select concat_ws('/', access, can_manage, billed, status, cancel_at_period_end, has_portal, billed_in_other_workspace)
-           from public.get_workspace_billing((select id from made where name = 'a'))),
-  'full/t/t/trialing/f/f/f', 'an admin gets the whole state');
+           from public.get_workspace_billing_v2((select id from made where name = 'a'))),
+  'full/t/t/expired/f/f/f', 'an admin gets the whole state');
 select is(pg_temp.error_code('update public.workspace_billing set status = ''active'''), '42501', 'an admin cannot update it');
 select is(pg_temp.error_code('delete from public.workspace_billing'), '42501', 'an admin cannot delete it');
 select is(pg_temp.error_code('insert into public.workspace_billing (workspace_id, status) values (1, ''active'')'), '42501', 'an admin cannot insert one');
 select pg_temp.sign_in('00000000-0000-4000-8000-000000970003');
 select is(pg_temp.error_code('select workspace_id from public.workspace_billing'), '42501', 'an editor cannot read it');
-select is((select jsonb_strip_nulls(to_jsonb(b)) from public.get_workspace_billing((select id from made where name = 'a')) b),
+select is((select jsonb_strip_nulls(to_jsonb(b)) from public.get_workspace_billing_v2((select id from made where name = 'a')) b),
   '{"access": "full"}'::jsonb, 'an editor gets access and nothing else');
 select pg_temp.sign_in('00000000-0000-4000-8000-000000970004');
 select is(pg_temp.error_code('select workspace_id from public.workspace_billing'), '42501', 'nor can an outsider');
-select is(pg_temp.error_hint(format('select public.get_workspace_billing(%s)', (select id from made where name = 'a'))),
+select is(pg_temp.error_hint(format('select public.get_workspace_billing_v2(%s)', (select id from made where name = 'a'))),
   'P0002:workspace_not_found', 'for an outsider the workspace does not exist');
 reset role;
 
@@ -184,23 +184,33 @@ with w as (insert into public.workspaces (name, created_by) values ('Granted', '
 insert into made select 'granted', id from w;
 insert into public.workspace_members (workspace_id, user_id, role)
 select id, '00000000-0000-4000-8000-000000970001', 'owner' from made where name = 'granted';
-select is(pg_temp.state('granted'), 'full/-/f', 'no billing row means full access');
-select is((select billed from public.get_workspace_billing((select id from made where name = 'granted'))), false, 'and not billed');
+select is(pg_temp.state('granted'), 'free/-/f', 'no billing row means full access');
+select is((select billed from public.get_workspace_billing_v2((select id from made where name = 'granted'))), false, 'and not billed');
 
 -- ===========================================================================
+-- Invited roles consume no ownership slots.
+select is((select access from public.create_self_serve_workspace('00000000-0000-4000-8000-000000970002', 'Admin Free')), 'full', 'an admin can create');
+select is((select access from public.create_self_serve_workspace('00000000-0000-4000-8000-000000970003', 'Editor Free')), 'full', 'an editor can create');
+select is((select count(*) from private.user_trial_claims where user_id::text like '%9700__'), 0::bigint, 'no Free trial claims');
+select ok(not has_table_privilege('authenticated', 'private.workspace_creators', 'insert, select, delete'), 'creator history is private');
+
 -- 5. More workspaces on one account
 -- ===========================================================================
+select is(pg_temp.error_hint($$select public.create_self_serve_workspace('00000000-0000-4000-8000-000000970001', 'Extra')$$),
+  'PT402:billing_required', 'Free cannot create a second workspace');
+update public.workspace_billing set status = 'trialing', trial_source = 'promo',
+  trial_started_at = now(), trial_ends_at = now() + interval '365 days' where workspace_id = (select id from made where name = 'a');
 insert into made select 'b', workspace_id from public.create_self_serve_workspace('00000000-0000-4000-8000-000000970001', 'Brand B');
 select is((select status from public.workspace_billing where workspace_id = (select id from made where name = 'b')), 'expired',
   'a second workspace gets no trial of its own');
-select is(pg_temp.state('b'), 'full/trialing/t', 'it is covered by the running trial');
+select is(pg_temp.state('b'), 'cloud/trialing/t', 'it is covered by the running trial');
 update public.workspace_billing set trial_started_at = now() - interval '4 days', trial_ends_at = now() - interval '1 second'
 where workspace_id = (select id from made where name = 'a');
-select is(pg_temp.state('a'), 'paused/expired/f', 'an ended trial reads as expired');
-select is(pg_temp.state('b'), 'paused/expired/f', 'and covers nothing');
+select is(pg_temp.state('a'), 'free/expired/f', 'an ended trial reads as expired');
+select is(pg_temp.state('b'), 'free/expired/f', 'and covers nothing');
 select is((select jsonb_strip_nulls(to_jsonb(b)) from (select pg_temp.sign_in('00000000-0000-4000-8000-000000970003')) s,
-             lateral public.get_workspace_billing((select id from made where name = 'a')) b),
-  '{"access": "paused"}'::jsonb, 'an editor of a paused workspace sees only that');
+             lateral public.get_workspace_billing_v2((select id from made where name = 'a')) b),
+  '{"access": "full"}'::jsonb, 'an editor sees only full access on Free');
 select is(pg_temp.error_hint($$select public.create_self_serve_workspace('00000000-0000-4000-8000-000000970001', 'C')$$),
   'PT402:billing_required', 'a third is refused until the account subscribes');
 
@@ -242,23 +252,23 @@ select is(pg_temp.ev('e10', 'active', 'a', p_nonce => (select a from nonces)), '
   'an active subscription from our own checkout is taken on, also under an id refused before');
 select is((select dodo_payer_user_id from public.workspace_billing where workspace_id = (select id from made where name = 'a')),
   '00000000-0000-4000-8000-000000970001'::uuid, 'who started the checkout is the payer');
-select is(pg_temp.state('a'), 'full/active/f', 'access is back');
-select is(pg_temp.state('b'), 'full/active/t', 'on every workspace of the account');
+select is(pg_temp.state('a'), 'cloud/active/f', 'access is back');
+select is(pg_temp.state('b'), 'cloud/active/t', 'on every workspace of the account');
 select is((select concat_ws('/', dodo_customer_id, dodo_subscription_id, dodo_product_id) from public.workspace_billing
            where workspace_id = (select id from made where name = 'a')), 'cus_1/sub_1/pdt', 'the provider ids are stored');
-select is((select has_portal from public.get_workspace_billing((select id from made where name = 'a'))), true, 'its payer gets the portal there');
-select is((select has_portal from public.get_workspace_billing((select id from made where name = 'b'))), false, 'and not on the covered one');
+select is((select has_portal from public.get_workspace_billing_v2((select id from made where name = 'a'))), true, 'its payer gets the portal there');
+select is((select has_portal from public.get_workspace_billing_v2((select id from made where name = 'b'))), false, 'and not on the covered one');
 update public.workspace_billing set dodo_customer_id = 'cus_old', dodo_payer_user_id = '00000000-0000-4000-8000-000000970001'
 where workspace_id = (select id from made where name = 'b');
-select is((select has_portal from public.get_workspace_billing((select id from made where name = 'b'))), false,
+select is((select has_portal from public.get_workspace_billing_v2((select id from made where name = 'b'))), false,
   'even when the covered one has an old customer of the same payer');
 select pg_temp.sign_in('00000000-0000-4000-8000-000000970002');
-select is((select concat_ws('/', can_manage, status, has_portal) from public.get_workspace_billing((select id from made where name = 'a'))),
+select is((select concat_ws('/', can_manage, status, has_portal) from public.get_workspace_billing_v2((select id from made where name = 'a'))),
   't/active/f', 'another owner sees the plan but not the payer''s portal');
 select pg_temp.sign_in('00000000-0000-4000-8000-000000970001');
 update public.workspace_members set role = 'admin'
 where user_id = '00000000-0000-4000-8000-000000970001' and workspace_id = (select id from made where name = 'a');
-select is((select has_portal from public.get_workspace_billing((select id from made where name = 'a'))), false,
+select is((select has_portal from public.get_workspace_billing_v2((select id from made where name = 'a'))), false,
   'nor does a payer who is no longer an owner');
 update public.workspace_members set role = 'owner'
 where user_id = '00000000-0000-4000-8000-000000970001' and workspace_id = (select id from made where name = 'a');
@@ -268,7 +278,7 @@ select is(pg_temp.ev('e12', 'active', 'a', p_sub => 'sub_2', p_nonce => (select 
   'a second live subscription is not taken on');
 select is((select count(*) from private.billing_checkout_nonces where consumed_at is not null), 1::bigint, 'and keeps its nonce');
 select is(pg_temp.ev('e13', 'cancelled', 'a', p_sub => 'sub_2'), 'ignored', 'and its end changes nothing');
-select is(pg_temp.state('a'), 'full/active/f', 'the first one still counts');
+select is(pg_temp.state('a'), 'cloud/active/f', 'the first one still counts');
 
 -- Coverage needs the payer to be an owner of both. Another owner of b, so that
 -- the payer can stop being one.
@@ -276,24 +286,24 @@ insert into public.workspace_members (workspace_id, user_id, role)
 select id, '00000000-0000-4000-8000-000000970004', 'owner' from made where name = 'b';
 update public.workspace_members set role = 'admin'
 where user_id = '00000000-0000-4000-8000-000000970001' and workspace_id = (select id from made where name = 'b');
-select is(pg_temp.state('b'), 'paused/expired/f', 'coverage ends when the payer no longer owns the workspace');
+select is(pg_temp.state('b'), 'free/expired/f', 'coverage ends when the payer no longer owns the workspace');
 update public.workspace_members set role = 'owner'
 where user_id = '00000000-0000-4000-8000-000000970001' and workspace_id = (select id from made where name = 'b');
 
 select pg_temp.ev('e20', 'active', null, p_at => now() + interval '1 s', p_cancel => true);
-select is((select cancel_at_period_end from public.get_workspace_billing((select id from made where name = 'a'))), true,
+select is((select cancel_at_period_end from public.get_workspace_billing_v2((select id from made where name = 'a'))), true,
   'a scheduled cancellation is shown, found by subscription id alone');
 select pg_temp.ev('e21', 'past_due', 'a', p_at => now() + interval '2 s', p_grace => now() + interval '3 days');
-select is(pg_temp.state('a'), 'full/past_due/f', 'past due keeps access during the grace period');
+select is(pg_temp.state('a'), 'cloud/past_due/f', 'past due keeps access during the grace period');
 select pg_temp.ev('e22', 'on_hold', 'a', p_at => now() + interval '3 s');
-select is(pg_temp.state('a'), 'paused/past_due/f', 'on hold pauses, and stays recoverable');
+select is(pg_temp.state('a'), 'free/past_due/f', 'on hold returns to Free, and stays recoverable');
 select pg_temp.ev('e23', 'active', 'a', p_at => now() + interval '4 s');
-select is(pg_temp.state('a'), 'full/active/f', 'a recovered payment restores access');
+select is(pg_temp.state('a'), 'cloud/active/f', 'a recovered payment restores access');
 select pg_temp.ev('e24', 'cancelled', 'a', p_at => now() + interval '5 s', p_cancel => true);
-select is(pg_temp.state('a'), 'full/cancelled/f', 'a cancelled plan runs to the end of the paid period');
+select is(pg_temp.state('a'), 'cloud/cancelled/f', 'a cancelled plan runs to the end of the paid period');
 select pg_temp.ev('e25', 'cancelled', 'a', p_at => now() + interval '6 s');
-select is(pg_temp.state('a'), 'paused/cancelled/f', 'an immediate cancellation pauses at once');
-select is((select has_portal from public.get_workspace_billing((select id from made where name = 'b'))), true,
+select is(pg_temp.state('a'), 'free/cancelled/f', 'an immediate cancellation returns to Free');
+select is((select has_portal from public.get_workspace_billing_v2((select id from made where name = 'b'))), true,
   'no longer covered, the other workspace offers its own customer again');
 select is(pg_temp.ev('f0', 'active', 'a', p_sub => 'sub_x', p_nonce => (select a from nonces)), 'invalid_nonce', 'a used nonce attaches nothing more');
 
@@ -303,31 +313,31 @@ from unnest(array['cancelled', 'failed', 'expired']) s;
 select is(pg_temp.ev('f2-' || s, 'active', 'a', p_sub => 'early-' || s, p_nonce => (select owner2_a from nonces)), 'ignored',
   'and the late start after ' || s || ' is not taken on')
 from unnest(array['cancelled', 'failed', 'expired']) s;
-select is(pg_temp.state('a'), 'paused/cancelled/f', 'so an ended subscription never gives access');
+select is(pg_temp.state('a'), 'free/cancelled/f', 'so an ended subscription never gives access');
 
 select is(pg_temp.ev('e26', 'active', 'a', p_sub => 'sub_3', p_nonce => (select owner2_a from nonces)), 'applied',
   'a new subscription replaces an ended one, even if its start is older than the last event of the ended one');
 select is((select dodo_payer_user_id from public.workspace_billing where workspace_id = (select id from made where name = 'a')),
   '00000000-0000-4000-8000-000000970002'::uuid, 'and the payer changes with it');
-select is((select has_portal from public.get_workspace_billing((select id from made where name = 'a'))), false, 'the previous payer loses the portal');
+select is((select has_portal from public.get_workspace_billing_v2((select id from made where name = 'a'))), false, 'the previous payer loses the portal');
 select pg_temp.sign_in('00000000-0000-4000-8000-000000970002');
-select is((select has_portal from public.get_workspace_billing((select id from made where name = 'a'))), true, 'and the new one gets it');
+select is((select has_portal from public.get_workspace_billing_v2((select id from made where name = 'a'))), true, 'and the new one gets it');
 select pg_temp.sign_in('00000000-0000-4000-8000-000000970001');
 select is(pg_temp.ev('e27', 'cancelled', 'a', p_sub => 'sub_1', p_at => now() + interval '8 s'), 'ignored', 'the replaced one no longer counts');
 select pg_temp.ev('e28', 'expired', 'a', p_sub => 'sub_3', p_at => now() + interval '9 s');
-select is(pg_temp.state('a'), 'paused/expired/f', 'an expired subscription pauses');
+select is(pg_temp.state('a'), 'free/expired/f', 'an expired subscription returns to Free');
 
--- A subscription bought and lost during the trial leaves the trial running.
-update public.workspace_billing set trial_started_at = now(), trial_ends_at = now() + interval '72 hours'
+-- Even a future legacy date cannot confer Cloud.
+update public.workspace_billing set trial_source = 'standard', trial_started_at = now(), trial_ends_at = now() + interval '72 hours'
 where workspace_id = (select id from made where name = 'a');
-select is(pg_temp.state('a'), 'full/expired/f', 'a running trial keeps access whatever the subscription does');
+select is(pg_temp.state('a'), 'free/expired/f', 'legacy standard dates never grant Cloud');
 
 -- ===========================================================================
--- 7. The trial is used up for good
+-- 7. Free creation after deleting all owned workspaces
 -- ===========================================================================
-delete from public.workspaces where id in (select id from made where name in ('a', 'b'));
+delete from public.workspaces where id in (select id from made where name in ('a', 'b', 'granted'));
 insert into made select 'd', workspace_id from public.create_self_serve_workspace('00000000-0000-4000-8000-000000970001', 'Brand D');
-select is(pg_temp.state('d'), 'paused/expired/f', 'deleting the workspaces does not give the trial back');
+select is(pg_temp.state('d'), 'free/expired/f', 'deleting the workspaces does not give the trial back');
 select is(pg_temp.ev('e30', 'active', 'd', p_sub => 'sub_4', p_nonce => pg_temp.nonce('d')), 'applied', 'the new one can be subscribed');
 
 select * from finish();

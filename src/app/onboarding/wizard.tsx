@@ -12,7 +12,8 @@ import { Input } from "@/components/ui/input";
 import { beginRequest, type ActiveRequest } from "@/lib/request-lifecycle";
 import { FORMULA_FEEDBACK_MAX } from "@/lib/workspaces/settings";
 import { clearClaimedPromo, formatPromoDuration, promoUnavailableCopy } from "@/app/claim/[code]/model";
-import { createWorkspace } from "./self-serve";
+import { fetchBilling } from "../(workspace)/_billing/model";
+import { createWorkspace, workspaceLimit } from "./self-serve";
 import {
   buildTargetsPatch,
   buildTeamSpendPatch,
@@ -32,6 +33,7 @@ export type OnboardingWizardProps = {
   initialWorkspaceId?: number | null;
   initialDraft?: OnboardingDraft;
   initialPromoOffer?: OnboardingPromoOffer;
+  isOwner?: boolean;
   billingEnabled: boolean;
   email?: string;
 };
@@ -74,6 +76,7 @@ export function OnboardingWizard({
   initialWorkspaceId = null,
   initialDraft = EMPTY_ONBOARDING_DRAFT,
   initialPromoOffer = { kind: "none" },
+  isOwner = true,
   billingEnabled,
   email,
 }: OnboardingWizardProps) {
@@ -82,7 +85,7 @@ export function OnboardingWizard({
   const [promoOffer, setPromoOffer] = useState<OnboardingPromoOffer>(initialPromoOffer);
   const [clearingPromo, setClearingPromo] = useState(false);
   const [pending, setPending] = useState(false);
-  const [pendingAction, setPendingAction] = useState<"meta" | "csv" | "skip" | null>(null);
+  const [pendingAction, setPendingAction] = useState<"meta" | "csv" | "skip" | "upgrade" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   // Step 2 state
@@ -109,6 +112,7 @@ export function OnboardingWizard({
   const [formulaFeedback, setFormulaFeedback] = useState(initialDraft.formula_feedback ?? "");
 
   // Step 4 state
+  const [free, setFree] = useState(false);
   const [zernioEnabled, setZernioEnabled] = useState<boolean | null>(null);
 
   const request = useRef<ActiveRequest | null>(null);
@@ -117,9 +121,15 @@ export function OnboardingWizard({
   useEffect(() => {
     if (step !== 4 || workspaceId === null) return;
     const active = beginRequest();
-    void fetchOnboardingZernioEnabled(workspaceId, active.signal).then((enabled) => {
+    void Promise.all([
+      fetchOnboardingZernioEnabled(workspaceId, active.signal),
+      fetchBilling(workspaceId, true, active.signal).catch(() => null),
+    ]).then(([enabled, billing]) => {
       active.finish();
-      if (!active.signal.aborted) setZernioEnabled(enabled);
+      if (active.signal.aborted) return;
+      setFree(billing?.kind === "manager" && !billing.plan.has_cloud);
+      setZernioEnabled(enabled && (billing?.kind === "hidden" || (billing?.kind === "manager" && billing.plan.has_cloud)));
+      if (!billing) setError("Could not check Meta access. You can still upload CSV or connect later in Settings.");
     });
     return () => active.abort();
   }, [step, workspaceId]);
@@ -137,7 +147,7 @@ export function OnboardingWizard({
           description:
             promoOffer.kind === "available"
               ? `${formatPromoDuration(promoOffer.freeDays)} — no credit card required.`
-              : "New accounts start with a 3-day free trial — no credit card required.",
+              : "Free forever with CSV · No credit card needed",
         }
       : STEP_COPY[step];
 
@@ -268,7 +278,7 @@ export function OnboardingWizard({
     setStep(4);
   }
 
-  async function handleFinish(destination: "meta" | "csv" | "skip") {
+  async function handleFinish(destination: "meta" | "csv" | "skip" | "upgrade") {
     if (request.current || workspaceId === null) return;
     const active = beginRequest();
     request.current = active;
@@ -303,7 +313,7 @@ export function OnboardingWizard({
     }
 
     active.finish();
-    window.location.assign(destination === "csv" ? "/settings?tab=csv" : "/");
+    window.location.assign(destination === "upgrade" ? "/settings#billing" : destination === "csv" ? "/settings?tab=csv" : "/");
   }
 
   const feedbackLength = [...formulaFeedback.trim()].length;
@@ -359,7 +369,7 @@ export function OnboardingWizard({
               className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-input bg-card px-3.5 py-2.5 text-xs text-foreground"
             >
               <span className="min-w-0 wrap-anywhere">
-                {promoUnavailableCopy(promoOffer.reason)} Dismiss to continue with the standard 3-day free trial.
+                {promoUnavailableCopy(promoOffer.reason)} Dismiss to continue with Free with CSV.
               </span>
               <button
                 type="button"
@@ -378,8 +388,8 @@ export function OnboardingWizard({
             >
               <span className="min-w-0 wrap-anywhere">
                 {promoOffer.kind === "throttled"
-                  ? "Too many invite attempts right now. Wait a few minutes or dismiss to use the standard 3-day free trial."
-                  : "Could not verify your invite right now. Try refreshing or dismiss to use the standard 3-day free trial."}
+                  ? "Too many invite attempts right now. Wait a few minutes or dismiss to use Free with CSV."
+                  : "Could not verify your invite right now. Try refreshing or dismiss to use Free with CSV."}
               </span>
               <button
                 type="button"
@@ -655,9 +665,10 @@ export function OnboardingWizard({
         </form>
       )}
 
+      {error === workspaceLimit && <Link className="underline" href="/settings#billing">Upgrade to Vayu Cloud</Link>}
       {step === 4 && (
         <div className="flex flex-col gap-3">
-          <SyncWindow initialDays={syncDays} disabled={pending} onChange={setSyncDays} />
+          {(!billingEnabled || zernioEnabled) && <SyncWindow initialDays={syncDays} disabled={pending} onChange={setSyncDays} />}
           {error && (
             <p role="alert" className="text-sm text-destructive">
               {error}
@@ -682,6 +693,13 @@ export function OnboardingWizard({
           >
             {pendingAction === "csv" ? "Opening Settings…" : "Upload CSV"}
           </Button>
+          {free && (isOwner ? (
+            <Button variant="outline" className="h-auto whitespace-normal" type="button" disabled={pending} onClick={() => void handleFinish("upgrade")}>
+              <MetaMark /> Connect Meta · Vayu Cloud ($29/mo)
+            </Button>
+          ) : (
+            <p className="text-sm text-muted-foreground">Connect Meta requires Vayu Cloud. Only the workspace owner can upgrade. Ask them to open Settings → Billing.</p>
+          ))}
           <Button
             type="button"
             variant="ghost"

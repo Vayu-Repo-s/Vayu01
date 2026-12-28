@@ -162,10 +162,11 @@ delete from public.workspaces where created_by = pg_temp.uid(1);
 select is(pg_temp.redeem(1, 'summer-launch'), 'PT409:promo_already_claimed', 'also after deleting the workspace');
 select is(pg_temp.uses('summer-launch'), 0, 'a refusal never uses the invite');
 
-select is((select trial_ends_at from public.create_self_serve_workspace(pg_temp.uid(3), 'Plain')), now() + interval '72 hours',
-  'without a code the trial is still 3 days');
+select is((select trial_ends_at from public.create_self_serve_workspace(pg_temp.uid(3), 'Plain')), null::timestamptz,
+  'without a code there is no trial');
 select is((select trial_source from public.workspace_billing where billing_owner_id = pg_temp.uid(3)), 'standard', 'and standard');
-select is(pg_temp.redeem(3, 'summer-launch'), 'PT409:promo_already_claimed', 'a user who had the trial can''t add a promo');
+delete from public.workspaces where created_by = pg_temp.uid(3);
+select is(pg_temp.redeem(3, 'summer-launch'), 'PT409:promo_already_claimed', 'a Free workspace creator can''t add a promo');
 insert into public.workspaces (name, created_by) values ('Paid', pg_temp.uid(4));
 insert into public.workspace_billing (workspace_id, billing_owner_id, status)
 select id, pg_temp.uid(4), 'expired' from public.workspaces where created_by = pg_temp.uid(4);
@@ -210,16 +211,16 @@ grant select on seen to authenticated;
 
 set local role authenticated;
 select pg_temp.sign_in(7) \g /dev/null
-select is((select b.trial_source from seen, public.get_workspace_billing(ws) b), 'promo', 'the owner sees where the free period comes from');
+select is((select b.trial_source from seen, public.get_workspace_billing_v2(ws) b), 'promo', 'the owner sees where the free period comes from');
 select pg_temp.sign_in(10) \g /dev/null
-select is((select b.trial_source from seen, public.get_workspace_billing(ws) b), 'promo', 'so does an admin');
+select is((select b.trial_source from seen, public.get_workspace_billing_v2(ws) b), 'promo', 'so does an admin');
 select pg_temp.sign_in(11) \g /dev/null
-select is((select to_jsonb(b) - 'access' from seen, public.get_workspace_billing(ws) b),
+select is((select to_jsonb(b) - 'access' from seen, public.get_workspace_billing_v2(ws) b),
   (select jsonb_object_agg(k, null) from unnest(array['can_manage', 'billed', 'status', 'trial_ends_at', 'current_period_end',
-     'cancel_at_period_end', 'has_portal', 'billed_in_other_workspace', 'trial_source']) k),
+     'cancel_at_period_end', 'has_portal', 'billed_in_other_workspace', 'trial_source', 'has_cloud']) k),
   'an editor gets NULL for it and for everything but access');
 select pg_temp.sign_in(12) \g /dev/null
-select is(pg_temp.error_hint(format('select * from public.get_workspace_billing(%s)', ws)), 'P0002:workspace_not_found',
+select is(pg_temp.error_hint(format('select * from public.get_workspace_billing_v2(%s)', ws)), 'P0002:workspace_not_found',
   'an outsider learns nothing') from seen;
 reset role;
 
@@ -230,12 +231,12 @@ grant select on second_ws to authenticated;
 set local role authenticated;
 select pg_temp.sign_in(7) \g /dev/null
 select is((select concat_ws('/', b.access, b.status, b.trial_source, b.billed_in_other_workspace)
-           from second_ws, public.get_workspace_billing(workspace_id) b), 'full/trialing/promo/t', 'which says so');
+           from second_ws, public.get_workspace_billing_v2(workspace_id) b), 'full/trialing/promo/t', 'which says so');
 reset role;
 update public.workspace_billing set trial_started_at = now() - interval '366 days', trial_ends_at = now() - interval '1 day'
 where billing_owner_id = pg_temp.uid(7) and trial_source = 'promo';
-select is((select string_agg(case when private.billing_is_live(e) then 'full' else 'paused' end, '/')
-           from public.workspaces w, private.effective_billing(w.id) e where w.created_by = pg_temp.uid(7)), 'paused/paused',
+select is((select string_agg(case when private.billing_is_live(e) then 'cloud' else 'free' end, '/')
+           from public.workspaces w, private.effective_billing(w.id) e where w.created_by = pg_temp.uid(7)), 'free/free',
   'when the year is over both pause');
 select is(pg_temp.error_hint(format('update public.workspace_billing set trial_source = %L', 'gift')), '23514:', 'trial_source has two values');
 
@@ -245,7 +246,7 @@ insert into public.workspace_members (workspace_id, user_id, role)
 select id, pg_temp.uid(8), 'owner' from public.workspaces where created_by = pg_temp.uid(8);
 select pg_temp.sign_in(8) \g /dev/null
 select is((select concat_ws('/', b.access, b.billed, coalesce(b.trial_source, '-'))
-           from public.workspaces w, public.get_workspace_billing(w.id) b where w.created_by = pg_temp.uid(8)), 'full/f/-',
+           from public.workspaces w, public.get_workspace_billing_v2(w.id) b where w.created_by = pg_temp.uid(8)), 'full/f/-',
   'a workspace that was never billed has none');
 
 select * from finish();

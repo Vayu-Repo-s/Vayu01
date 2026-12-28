@@ -1,6 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { apiError, parseId, readOptionalJson } from "@/lib/api/http";
-import { requireWritableMember } from "@/lib/billing/guard";
+import { requireWorkspaceMember, apiError, parseId, readOptionalJson } from "@/lib/api/http";
 import { actionFromPath, briefErrorResponse, transitionArgs, transitionSchema } from "@/lib/briefs/briefs";
 
 /**
@@ -32,7 +31,7 @@ export async function POST(request: NextRequest, { params }: Context) {
   const raw = await params;
   const action = actionFromPath(raw.action);
   if (action === null) return apiError("not_found", "Unknown action.");
-  const access = await requireWritableMember(raw.workspaceId);
+  const access = await requireWorkspaceMember(raw.workspaceId);
   if (access.kind === "error") return access.response;
   const { supabase, workspaceId } = access.ctx;
   const briefId = parseId(raw.briefId);

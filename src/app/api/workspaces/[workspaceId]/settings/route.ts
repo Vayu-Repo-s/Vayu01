@@ -6,7 +6,6 @@ import {
   validationError,
   writeErrorResponse,
 } from "@/lib/api/http";
-import { requireWritableManager } from "@/lib/billing/guard";
 import { SETTINGS_COLUMNS, settingsPatchSchema, storedSettingsSchema, validateSettings } from "@/lib/workspaces/settings";
 
 /**
@@ -38,7 +37,7 @@ export async function GET(_request: NextRequest, { params }: Context) {
 }
 
 export async function PATCH(request: NextRequest, { params }: Context) {
-  const access = await requireWritableManager((await params).workspaceId);
+  const access = await requireWorkspaceManager((await params).workspaceId);
   if (access.kind === "error") return access.response;
   const { supabase, workspaceId } = access.ctx;
 

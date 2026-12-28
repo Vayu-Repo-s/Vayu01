@@ -13,6 +13,8 @@ import { notifyPausedWrite, watchBillingRefresh } from "./refresh";
 
 const plan: VisiblePlan = {
   enabled: true,
+  has_cloud: true,
+  trial_source: "promo",
   access: "full",
   status: "trialing",
   trial_ends_at: "2026-12-27T12:00:00Z",
@@ -54,36 +56,29 @@ describe("billing visibility", () => {
     expect(parseBilling(input, false)).toEqual({ kind: "editor", access });
     const html = notice(input, false);
     expect(html).not.toMatch(/\$29|billing|upgrade|trial|invoice|checkout|dodo/i);
-    if (access === "paused") {
-      expect(html).toContain("This workspace is currently paused. Contact your workspace owner to resume access.");
-    } else {
-      expect(html).toBe("");
-    }
+    expect(html).toBe("");
   });
 
-  it("uses access for the soft lock and shows trial time and a settings link when full", () => {
-    const full = notice(plan);
-    expect(full).toContain("3 days left");
-    expect(full).toContain('href="/settings#billing"');
-    expect(full).not.toContain("read-only");
-    const paused = notice({ ...plan, status: "cancelled", access: "paused", has_portal: true });
-    expect(paused).toContain("Your data is safe");
-    expect(paused).toContain("read-only");
-    expect(paused).toContain("Upgrade for $29/mo");
-    expect(notice({ ...plan, status: "past_due" })).toBe("");
-  });
-
-  it("renders the locked plan copy and exactly four features", () => {
-    const html = card();
-    expect(html).toContain("Vayu Cloud — $29 / month");
-    expect(html).toContain("Flat monthly plan. Unlimited access. Cancel anytime.");
-    expect(html).toContain("3-day free trial · Unlimited access · No credit card required");
-    expect(html.match(/<li>/g)).toHaveLength(4);
-    expect(html).toContain("Unlimited workspaces &amp; editors</strong> — add your whole team with zero per-seat fees.");
-    expect(html).toContain("Meta Ads API sync + CSV import</strong> — automated ad metrics, attribution, and creative thumbnails.");
-    expect(html).toContain("AI auto-classification</strong> — automatically match ad sets to editors and products with AI.");
-    expect(html).toContain("Managed hosting &amp; updates</strong> — zero Docker or DB maintenance on app.vayuagents.com.");
+  it.each([null, "expired"] as const)("renders Free for %s without a banner", (status) => {
+    const free = { ...plan, status, trial_source: null, trial_ends_at: null, has_cloud: false };
+    expect(parseBilling(free, true)).toEqual({ kind: "manager", plan: free });
+    expect(notice(free)).toBe("");
+    const html = renderToStaticMarkup(createElement(BillingSection, {
+      plan: free, workspaceId: 5, checkoutReturn: "none", refresh: vi.fn(),
+    }));
+    expect(html).toContain(">Free<");
     expect(html).toContain("Upgrade for $29/mo");
+    expect(html.match(/<li>/g)).toHaveLength(4);
+    for (const feature of ["Unlimited workspaces", "Smart Sync", "AI Auto-Classify", "Managed hosting"]) expect(html).toContain(feature);
+    expect(html).not.toMatch(/trial|paused/i);
+  });
+
+  it("routes gated requests to the owner without leaking provider messages", () => {
+    const error = { code: "billing_required", reason: "cloud_required" };
+    expect(problem(402, error)).toContain("Only the workspace owner");
+    expect(problem(402, error, false, { canManage: true })).toContain("Vayu Cloud");
+    expect(problem(402, { ...error, reason: "workspace_limit_reached" })).toContain("unlimited workspaces");
+    expect(notice({ ...plan, has_cloud: false })).toBe("");
   });
 
   it.each(["active", "cancelled"] as const)("only offers the portal for %s with a billing account", (status) => {
@@ -94,7 +89,7 @@ describe("billing visibility", () => {
   });
 
   it.each([true, false])("offers resubscription in Settings for a paused cancelled plan (portal: %s)", (has_portal) => {
-    const cancelled = { ...plan, status: "cancelled", access: "paused", has_portal } satisfies VisiblePlan;
+    const cancelled = { ...plan, status: "cancelled", access: "full", has_cloud: false, has_portal } satisfies VisiblePlan;
     const html = renderToStaticMarkup(createElement(BillingSection, {
       plan: cancelled,
       workspaceId: 5,
@@ -110,7 +105,7 @@ describe("billing visibility", () => {
     const trial = notice(admin);
     expect(trial).toContain("3 days left");
     expect(trial).not.toContain("Upgrade");
-    const paused = notice({ ...admin, status: "expired", access: "paused" });
+    const paused = card({ ...admin, status: "expired", has_cloud: false });
     expect(paused).toContain("Only the workspace owner can upgrade");
     expect(paused).not.toContain("<button");
     expect(card({ can_subscribe: false, status: "active" })).not.toContain("Only the workspace owner");
@@ -118,12 +113,12 @@ describe("billing visibility", () => {
 
   it("labels paused cancellations as ended while full access keeps the cancellation date", () => {
     const markup = (access: VisiblePlan["access"]) => renderToStaticMarkup(createElement(BillingSection, {
-      plan: { ...plan, status: "cancelled", access, current_period_end: "2026-12-23T12:00:00Z" },
+      plan: { ...plan, status: "cancelled", access, has_cloud: access === "full", current_period_end: "2026-12-23T12:00:00Z" },
       workspaceId: 5,
       checkoutReturn: "none",
       refresh: vi.fn(),
     }));
-    expect(markup("paused")).toContain(">Cancelled<");
+    expect(markup("paused")).toContain(">Free<");
     expect(markup("paused")).not.toContain("Cancels on");
     expect(markup("full")).toContain("Cancels on Dec 23, 2026");
   });
@@ -160,7 +155,7 @@ describe("billing visibility", () => {
       { status: "expired" as const, access: "paused" as const },
       { status: "cancelled" as const, access: "paused" as const },
     ]) {
-      const html = card({ ...overrides, billed_in_other_workspace: true });
+      const html = card({ ...overrides, trial_source: null, has_cloud: false, billed_in_other_workspace: true });
       expect(html).toContain("Upgrade for $29/mo");
       expect(html).not.toContain("Open Settings → Billing in the workspace that holds the plan");
     }
@@ -185,22 +180,22 @@ describe("billing visibility", () => {
     const paused = { ...plan, status: "expired", access: "paused" };
     expect(notice(paused, true, { checkoutReturn: "confirm" })).not.toContain("Upgrade for");
     const settings = notice(paused, true, { onSettings: true });
-    expect(settings).toContain("Your data is safe");
+    expect(settings).toBe("");
     expect(settings).not.toContain("Vayu Cloud");
   });
 
-  it("only shows the workspace creation trigger to an owner", () => {
+  it("allows managers to request creation regardless of the current plan", () => {
     const trigger = (role: "owner" | "admin" | "editor") =>
       renderToStaticMarkup(createElement(NewWorkspaceDialog, { role }));
     expect(trigger("owner")).toContain("New workspace");
-    expect(trigger("admin")).toBe("");
+    expect(trigger("admin")).toContain("New workspace");
     expect(trigger("editor")).toBe("");
   });
 
   it("formats a 402 without exposing billing details", () => {
     const error = { code: "billing_required", message: "Sensitive billing details" };
     for (const formatted of [problem(402, error), formatLibraryError(402, error)]) {
-      expect(formatted).toMatch(/workspace is currently paused/i);
+      expect(formatted).toMatch(/Contact your workspace owner/i);
       expect(formatted).not.toMatch(/billing|plan|upgrade|trial/i);
     }
   });
@@ -238,6 +233,7 @@ describe("billing visibility", () => {
       refresh: vi.fn(),
     }));
     expect(sectionHtml).toContain("Vayu Cloud — Free access");
+    expect(sectionHtml.match(/Free until/g)).toHaveLength(1);
     expect(sectionHtml).toContain("Free until Dec 24, 2027 — no credit card needed.");
     expect(sectionHtml).toContain("starts $29/mo billing immediately and does not add onto your remaining free days");
     expect(sectionHtml).not.toContain("3-day free trial");
@@ -322,9 +318,9 @@ describe("checkout return", () => {
     }));
     expect(checkoutReturn).toBe("incomplete");
     expect(html).toContain("Payment wasn&#x27;t completed. You can try again below.");
-    expect(html).toContain("Upgrade for $29/mo");
+    expect(html).toContain("Subscribe now ($29/mo)");
     expect(html).not.toMatch(/Confirming your subscription|Your subscription is active/);
-    expect(notice(plan, true, { checkoutReturn })).toContain("Upgrade ($29/mo)");
+    expect(notice(plan, true, { checkoutReturn })).toContain("View plan");
   });
 
   it.each([

@@ -1,12 +1,14 @@
 import { scheduleCancellable } from "@/lib/request-lifecycle";
 
-export const WORKSPACE_PAUSED = "This workspace is currently paused. Contact your workspace owner to resume access.";
-
-const OWNER_PAUSED = "Workspace writes are paused. Open Settings → Billing to restore write access.";
+export const ASK_OWNER = "Only the workspace owner can upgrade. Ask them to open Settings → Billing.";
 const subscribers = new Map<number, { isOwner: boolean; refresh: () => void }>();
 
-export function pausedWriteMessage(isOwner = false) {
-  return isOwner ? OWNER_PAUSED : WORKSPACE_PAUSED;
+export function pausedWriteMessage(isOwner = false, reason?: string) {
+  if (reason === "workspace_limit_reached") return "Upgrade to Vayu Cloud for unlimited workspaces.";
+  if (reason === "cloud_required" && !isOwner) return ASK_OWNER;
+  return isOwner
+    ? "Open Settings → Billing to upgrade to Vayu Cloud."
+    : "Contact your workspace owner for help with this action.";
 }
 
 export function isBillingRequired(status: number, error?: { code?: string }) {

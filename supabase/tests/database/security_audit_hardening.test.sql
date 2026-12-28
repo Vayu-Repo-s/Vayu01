@@ -102,7 +102,7 @@ select is(pg_temp.error_state($$select public.get_editor_notes(970001)$$), '4250
 -- 2. set_meta_token -------------------------------------------------------------
 select pg_temp.sign_in('970001');
 set local role authenticated;
-select is(pg_temp.error_of($$select public.set_meta_token(970020, repeat('x', 30))$$), '42501|not allowed', 'another tenant''s connection is denied');
+select is(pg_temp.error_of($$select public.set_meta_token(970020, repeat('x', 30))$$), '42501|permission denied for function set_meta_token', 'another tenant''s connection is denied');
 select is(
   pg_temp.error_of($$select public.set_meta_token(979999, repeat('x', 30))$$),
   pg_temp.error_of($$select public.set_meta_token(970020, repeat('x', 30))$$),
@@ -113,15 +113,15 @@ reset role;
 select is((select xmax::text from public.meta_connections where id = 970020), '0', 'the denied calls never locked the row');
 select pg_temp.sign_in('970003');
 set local role authenticated;
-select is(pg_temp.error_of($$select public.set_meta_token(970010, repeat('x', 30))$$), '42501|not allowed', 'an editor of the workspace is denied');
+select is(pg_temp.error_of($$select public.set_meta_token(970010, repeat('x', 30))$$), '42501|permission denied for function set_meta_token', 'an editor of the workspace is denied');
 reset role;
 select is((select xmax::text from public.meta_connections where id = 970010), '0', 'and never locked the row');
 select pg_temp.sign_in('970001');
 set local role authenticated;
-select is(pg_temp.error_state($$select public.set_meta_token(970010, 'short')$$), '22023', 'a short token is refused');
-select is(pg_temp.error_state($$select public.set_meta_token(970010, repeat('x', 30))$$), null, 'the owner can still save a token');
+select is(pg_temp.error_state($$select public.set_meta_token(970010, 'short')$$), '42501', 'a short token is refused');
+select is(pg_temp.error_state($$select public.set_meta_token(970010, repeat('x', 30))$$), '42501', 'even owners cannot paste a token');
 reset role;
-select isnt((select access_token_secret_id from public.meta_connections where id = 970010), null, 'the token is linked to the connection');
+select is((select access_token_secret_id from public.meta_connections where id = 970010), null, 'no token was stored');
 select set_config('request.jwt.claims', '', true);
 set local role service_role;
 select is(pg_temp.error_state($$select public.set_meta_token(979999, repeat('x', 30))$$), 'P0002', 'the server is told that a connection is missing');

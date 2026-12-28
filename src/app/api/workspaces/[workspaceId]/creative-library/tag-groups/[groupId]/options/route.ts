@@ -1,6 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { apiError, parseId, readJson, writeErrorResponse } from "@/lib/api/http";
-import { requireWritableMember } from "@/lib/billing/guard";
+import { requireWorkspaceMember, apiError, parseId, readJson, writeErrorResponse } from "@/lib/api/http";
 import { TAG_OPTION_FIELDS } from "@/lib/creative-library/library";
 import { createTagOptionSchema, tagOptionSchema } from "@/lib/validation/creative-library";
 
@@ -17,7 +16,7 @@ const groupNotFound = () => apiError("not_found", "Tag group not found.");
 
 export async function POST(request: NextRequest, { params }: Context) {
   const raw = await params;
-  const access = await requireWritableMember(raw.workspaceId);
+  const access = await requireWorkspaceMember(raw.workspaceId);
   if (access.kind === "error") return access.response;
   const { supabase, workspaceId } = access.ctx;
   const groupId = parseId(raw.groupId);

@@ -7,6 +7,8 @@ import { Input } from "@/components/ui/input";
 import { beginRequest, type ActiveRequest } from "@/lib/request-lifecycle";
 import { promoUnavailableCopy } from "@/app/claim/[code]/model";
 
+export const workspaceLimit = "Free includes one workspace. Upgrade to Vayu Cloud for unlimited workspaces.";
+
 export type CreateWorkspaceResult =
   | { kind: "ok"; workspaceId: number }
   | { kind: "error"; message: string; promoCleared?: boolean };
@@ -39,7 +41,7 @@ export async function createWorkspace(
       onBillingRequired?.();
       return {
         kind: "error",
-        message: "Your free trial or plan has ended. Subscribe from your existing workspace to add another.",
+        message: workspaceLimit,
       };
     }
     if (response.status === 403 && error?.reason === "email_unconfirmed") {
@@ -55,7 +57,7 @@ export async function createWorkspace(
           : "invalid";
       return {
         kind: "error",
-        message: `${promoUnavailableCopy(promoReason)} Your workspace wasn't created. Click Create workspace again to start a 3-day free trial instead.`,
+        message: `${promoUnavailableCopy(promoReason)} Your workspace wasn't created. Click Create workspace again to continue on Free with CSV.`,
         promoCleared: true,
       };
     }
@@ -63,7 +65,7 @@ export async function createWorkspace(
       return {
         kind: "error",
         message:
-          "Your account has already used a free trial or invite offer, so this invite couldn't be applied. Your workspace wasn't created — click Create workspace again to continue without it.",
+          "Your account has already used an invite offer, so this invite couldn't be applied. Your workspace wasn't created — click Create workspace again to continue without it.",
         promoCleared: true,
       };
     }
@@ -88,7 +90,9 @@ export async function submitWorkspace(
   return result.kind === "ok" ? null : result.message;
 }
 
-export function SelfServeForm({ className, onBillingRequired, inputRef }: {
+export function SelfServeForm({ owner = true, onUpgrade, className, onBillingRequired, inputRef }: {
+  owner?: boolean;
+  onUpgrade?: () => void;
   className?: string;
   onBillingRequired?: () => void;
   inputRef?: RefObject<HTMLInputElement | null>;
@@ -126,7 +130,14 @@ export function SelfServeForm({ className, onBillingRequired, inputRef }: {
           <FieldLabel htmlFor="workspace-name">Workspace name</FieldLabel>
           <Input ref={inputRef} id="workspace-name" name="name" required maxLength={120} autoComplete="organization" />
         </Field>
-        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        {error && <p role="alert" className="text-sm text-destructive">
+          {error === workspaceLimit && !owner ? "Open a workspace you own and go to Settings → Billing to upgrade to Vayu Cloud." : error}
+        </p>}
+        {error === workspaceLimit && owner && (
+          <a className="text-sm font-medium underline" href="/settings#billing" onClick={onUpgrade}>
+            Upgrade to Vayu Cloud
+          </a>
+        )}
         <Button disabled={pending} type="submit">{pending ? "Creating…" : "Create workspace"}</Button>
       </FieldGroup>
     </form>

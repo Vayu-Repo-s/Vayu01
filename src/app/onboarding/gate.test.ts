@@ -93,7 +93,7 @@ describe("/onboarding gate", () => {
     expect(html).toContain("Create your workspace");
     expect(html).toContain('name="name"');
     expect(html).not.toMatch(/\bkey\b/i);
-    expect(html.includes("3-day free trial")).toBe(trial);
+    expect(html.includes("Free forever with CSV")).toBe(trial);
     expect(html).toContain('href="/join"');
     expect(html).toContain('href="/invite"');
     expect(html).toContain("Sign out");

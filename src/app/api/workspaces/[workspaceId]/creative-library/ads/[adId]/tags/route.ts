@@ -1,6 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { apiError, parseId, readJson } from "@/lib/api/http";
-import { requireWritableMember } from "@/lib/billing/guard";
+import { requireWorkspaceMember, apiError, parseId, readJson } from "@/lib/api/http";
 import { libraryWriteError } from "@/lib/creative-library/library";
 import { setAdTagsSchema } from "@/lib/validation/creative-library";
 
@@ -16,7 +15,7 @@ type Context = { params: Promise<{ workspaceId: string; adId: string }> };
 
 export async function PUT(request: NextRequest, { params }: Context) {
   const raw = await params;
-  const access = await requireWritableMember(raw.workspaceId);
+  const access = await requireWorkspaceMember(raw.workspaceId);
   if (access.kind === "error") return access.response;
   const { supabase, workspaceId } = access.ctx;
   const adId = parseId(raw.adId);

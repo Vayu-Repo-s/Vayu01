@@ -50,9 +50,10 @@ it("patches only edited numeric settings including zero", () => {
     }),
   ).toEqual({ w_ops_revisions: 0, target_cpa: null });
 });
-it("keeps saved tokens on account edits", () => {
+it("always uses CSV mode on account edits", () => {
   expect(connectionBody(form({ ad_account_id: "123", access_token: " " }), 3)).toEqual({
     ad_account_id: "123",
+    mode: "csv_only",
     workspace_id: 3,
   });
 });
@@ -342,7 +343,7 @@ it("reads the workspace of a metrics_updated event whatever its payload", () => 
     expect(workspaceIdFromBase(base)).toBeNull();
 });
 
-it("builds CSV-only connection payloads without token fields and preserves API mode", () => {
+it("builds CSV-only connection payloads without token fields even with nonempty token fields", () => {
   expect(
     connectionBody(
       form({
@@ -352,7 +353,6 @@ it("builds CSV-only connection payloads without token fields and preserves API m
         access_token: "should-never-be-sent-in-csv-only-mode",
       }),
       7,
-      "csv_only",
     ),
   ).toEqual({
     workspace_id: 7,
@@ -370,14 +370,12 @@ it("builds CSV-only connection payloads without token fields and preserves API m
         access_token: "EAA12345678901234567890",
       }),
       7,
-      "api",
     ),
   ).toEqual({
     workspace_id: 7,
     ad_account_id: "act_999",
     display_name: "Own Brand",
-    mode: "api",
-    access_token: "EAA12345678901234567890",
+    mode: "csv_only",
   });
 });
 
@@ -418,7 +416,7 @@ it("surfaces actionable CSV-only conflicts and validation errors without leaking
       mode: "api",
       access_token: "token-secret-1234567890",
     }),
-  ).rejects.toThrow("Could not save the account. Check the account ID, currency and access token.");
+  ).rejects.toThrow("Could not save the account. Check the account ID and currency.");
 
   // 409 wrong_ad_account on CSV import
   respond(409, {

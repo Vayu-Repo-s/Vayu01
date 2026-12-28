@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Two-session races for workspace billing, which a single pgTAP transaction
 # can't show. LOCAL Docker database only.
-#   1. eight concurrent self-serve creations give one trial, not eight;
+#   1. eight concurrent self-serve creations give exactly one Free workspace;
 #   2. eight concurrent deliveries of one webhook event apply it once;
 #   3. two subscriptions activating at once: one is taken on, one is reported;
 #   4. two subscriptions with one checkout nonce: it is used once;
@@ -57,16 +57,18 @@ check() { if [ "$2" = "$3" ]; then echo "ok - $1"; else echo "not ok - $1 (expec
 
 for i in 1 2 3 4 5 6 7 8; do create >"$WORK/create.$i" 2>&1 & done
 wait
-check "all eight creations succeed during the trial" "$(cat "$WORK"/create.* | grep -c '^created')" 8
-check "only one of them has a trial" "$(run -c "select count(*) from public.workspace_billing where billing_owner_id = '$USER_ID' and trial_ends_at is not null")" 1
+check "only one Free creation succeeds" "$(cat "$WORK"/create.* | grep -c '^created')" 1
+check "none has a trial" "$(run -c "select count(*) from public.workspace_billing where billing_owner_id = '$USER_ID' and trial_ends_at is not null")" 0
 
-WS="$(run -c "select workspace_id from private.user_trial_claims where user_id = '$USER_ID'")"
+check "seven refusals" "$(cat "$WORK"/create.* | grep -c "subscribe before adding")" 7
+WS="$(run -c "select workspace_id from public.workspace_billing where billing_owner_id = '$USER_ID'")"
 NONCE="$(nonce "$WS")"
 for i in 1 2 3 4 5 6 7 8; do event same s1 "$WS" "$NONCE" >"$WORK/event.$i" 2>&1 & done
 wait
 check "one delivery is applied" "$(cat "$WORK"/event.* | grep -c '^applied')" 1
 check "the other seven are duplicates" "$(cat "$WORK"/event.* | grep -c '^duplicate$')" 7
 
+for i in 1 2 3; do create >/dev/null; done
 other() { run -c "select workspace_id from public.workspace_billing where billing_owner_id = '$USER_ID' and workspace_id <> $WS order by 1 limit 1 offset $1"; }
 OTHER="$(other 0)" N1="$(nonce "$OTHER")" N2="$(nonce "$OTHER")"
 event x s2 "$OTHER" "$N1" >"$WORK/first" 2>&1 & event y s3 "$OTHER" "$N2" >"$WORK/second" 2>&1 &

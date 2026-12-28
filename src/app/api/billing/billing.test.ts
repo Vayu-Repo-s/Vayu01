@@ -74,6 +74,7 @@ const reasonOf = async (response: Response) => {
 
 const MANAGER = {
   access: "full",
+  has_cloud: true,
   can_manage: true,
   billed: true,
   status: "trialing",
@@ -84,7 +85,7 @@ const MANAGER = {
   billed_in_other_workspace: false,
   trial_source: "promo",
 };
-const EDITOR = Object.fromEntries(Object.keys(MANAGER).map((key) => [key, key === "access" ? "paused" : null]));
+const EDITOR = Object.fromEntries(Object.keys(MANAGER).map((key) => [key, key === "access" ? "full" : null]));
 
 function signIn({
   role = "owner",
@@ -96,7 +97,7 @@ function signIn({
   billingRow = ok({ dodo_customer_id: customerId, dodo_payer_user_id: payerId });
   const respond: Responder = (call) => {
     if (call.table === "workspace_members") return ok(role === null ? null : { role });
-    if (call.table === "get_workspace_billing") return ok([billing]);
+    if (call.table === "get_workspace_billing_v2") return ok([billing]);
     throw new Error(`unexpected ${call.table}`);
   };
   const user = createFakeSupabase({ respond });
@@ -123,7 +124,7 @@ describe("GET billing", () => {
     vi.stubEnv("BILLING_ENABLED", "");
     const user = signIn();
     expect(await (await get()).json()).toEqual({ enabled: false, access: "full" });
-    expect(user.calls.map((call) => call.table)).not.toContain("get_workspace_billing");
+    expect(user.calls.map((call) => call.table)).not.toContain("get_workspace_billing_v2");
   });
 
   it("gives a manager the plan", async () => {
@@ -133,6 +134,7 @@ describe("GET billing", () => {
     expect(await response.json()).toEqual({
       enabled: true,
       access: "full",
+      has_cloud: true,
       status: "trialing",
       trial_ends_at: MANAGER.trial_ends_at,
       current_period_end: null,
@@ -151,7 +153,7 @@ describe("GET billing", () => {
     signIn({ billing: without(MANAGER) });
     expect(await (await get()).json()).toMatchObject({ status: "trialing", trial_source: null });
     signIn({ role: "editor", billing: without(EDITOR) });
-    expect(await (await get()).json()).toEqual({ enabled: true, access: "paused" });
+    expect(await (await get()).json()).toEqual({ enabled: true, access: "full" });
   });
 
   it.each([
@@ -164,10 +166,10 @@ describe("GET billing", () => {
 
   it("gives an editor the access and nothing else", async () => {
     signIn({ role: "editor", billing: EDITOR });
-    expect(await (await get()).json()).toEqual({ enabled: true, access: "paused" });
+    expect(await (await get()).json()).toEqual({ enabled: true, access: "full" });
   });
 
-  it.each([{ trial_ends_at: MANAGER.trial_ends_at }, { trial_source: "promo" }])(
+  it.each([{ has_cloud: false }, { trial_ends_at: MANAGER.trial_ends_at }, { trial_source: "promo" }])(
     "answers 500, not a leak, when an editor's row carries %j",
     async (leak) => {
       signIn({ role: "editor", billing: { ...EDITOR, ...leak } });
@@ -218,7 +220,7 @@ describe("POST checkout", () => {
     ["a new customer when somebody else paid before", "user-2", { email: "payer@example.com" }],
     ["a new customer when the payer is unknown", null, { email: "payer@example.com" }],
   ])("after an ended plan uses %s", async (_label, payerId, customer) => {
-    signIn({ billing: { ...MANAGER, access: "paused", status: "expired" }, customerId: "cus_1", payerId });
+    signIn({ billing: { ...MANAGER, has_cloud: false, status: "expired", trial_source: null, trial_ends_at: null }, customerId: "cus_1", payerId });
     expect((await checkout(post(), context)).status).toBe(200);
     expect(dodo.checkout).toHaveBeenCalledWith(expect.objectContaining({ customer }));
   });
@@ -236,7 +238,7 @@ describe("POST checkout", () => {
   it.each([
     ["never billed", { ...MANAGER, billed: false, status: null, trial_ends_at: null }, "billing_not_required"],
     ["active", { ...MANAGER, status: "active" }, "already_subscribed"],
-    ["past due", { ...MANAGER, status: "past_due", access: "paused" }, "already_subscribed"],
+    ["past due", { ...MANAGER, status: "past_due", has_cloud: false }, "already_subscribed"],
   ])("refuses when %s", async (_label, billing, reason) => {
     signIn({ billing });
     expect(await reasonOf(await checkout(post(), context))).toEqual([409, reason]);
@@ -285,7 +287,7 @@ describe("POST portal", () => {
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(await response.json()).toEqual({ portal_url: "https://portal.example.com/p" });
     expect(dodo.portal).toHaveBeenCalledWith("cus_1", { return_url: "https://app.example.com/settings" });
-    expect(user.calls.find((call) => call.table === "get_workspace_billing")?.payload).toEqual({ p_workspace_id: 7 });
+    expect(user.calls.find((call) => call.table === "get_workspace_billing_v2")?.payload).toEqual({ p_workspace_id: 7 });
     expect(admin.calls.map(({ table, op, filters }) => ({ table, op, filters }))).toEqual([
       { table: "workspace_billing", op: "select", filters: [{ method: "eq", args: ["workspace_id", 7] }] },
     ]);
@@ -555,7 +557,7 @@ describe("POST /api/workspaces with a promo code", () => {
     expect(response.status).toBe(409);
     expect((await response.json()).error).toMatchObject({ code: "conflict", reason: "promo_unavailable", promo_reason: reason });
     expect(cleared(response)).toBe(true);
-    // Never a second try without the code: that would be the 3-day trial.
+    // Never a second try without the code: that would create an unwanted Free workspace.
     const creations = admin.calls.filter((call) => call.table === "create_self_serve_workspace");
     expect(creations.map((call) => call.payload)).toEqual(
       reason === "invalid" ? [] : [{ p_user_id: "user-1", p_name: "Brand", p_promo_code: "summer-launch" }],
@@ -602,7 +604,7 @@ describe("POST /api/workspaces with a promo code", () => {
 });
 
 describe("POST /api/workspaces", () => {
-  const created = ok([{ workspace_id: 12, trial_ends_at: "2026-12-27T00:00:00+00:00", access: "full" }]);
+  const created = ok([{ workspace_id: 12, trial_ends_at: null, access: "full" }]);
   const refused = (hint: string): FakeResult => ({ data: null, error: { message: "x", hint } });
 
   it("creates and selects a workspace for the signed-in user", async () => {
@@ -614,7 +616,7 @@ describe("POST /api/workspaces", () => {
       workspace_id: 12,
       role: "owner",
       access: "full",
-      trial_ends_at: "2026-12-27T00:00:00+00:00",
+      trial_ends_at: null,
     });
     expect(response.headers.get("set-cookie")).toContain("vayu-workspace=12");
     expect(admin.calls[0]?.payload).toEqual({ p_user_id: "user-1", p_name: "Brand" });
@@ -622,7 +624,7 @@ describe("POST /api/workspaces", () => {
 
   it.each([
     ["email_unconfirmed", 403, "email_unconfirmed"],
-    ["billing_required", 402, "billing_required"],
+    ["billing_required", 402, "workspace_limit_reached"],
     ["invalid_workspace_name", 400, "invalid_request"],
     ["other", 500, "server_error"],
   ])("maps %s to %i", async (hint, status, reason) => {

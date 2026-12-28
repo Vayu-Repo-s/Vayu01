@@ -1,6 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { apiError } from "@/lib/api/http";
-import { requireWritableManager } from "@/lib/billing/guard";
+import { requireWorkspaceManager, apiError } from "@/lib/api/http";
 import { storeAvatar } from "@/lib/avatars/store";
 import { isWorkspaceIdSegment } from "@/lib/validation/avatar";
 
@@ -31,7 +30,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   // Only a plain decimal id, as avatar paths spell it (see isWorkspaceIdSegment).
   const rawWorkspaceId = (await params).workspaceId;
   if (!isWorkspaceIdSegment(rawWorkspaceId)) return apiError("not_found", "Workspace not found.");
-  const access = await requireWritableManager(rawWorkspaceId);
+  const access = await requireWorkspaceManager(rawWorkspaceId);
   if (access.kind === "error") return access.response;
   const { supabase, workspaceId } = access.ctx;
 

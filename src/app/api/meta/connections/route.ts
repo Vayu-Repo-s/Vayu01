@@ -1,34 +1,17 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { apiError, readJson, requireManager, requireUser } from "@/lib/api/http";
-import { requireActiveBilling } from "@/lib/billing/guard";
-import { CONNECTION_COLUMNS, META_CONNECTION_MODES, connectionMode, presentConnection } from "@/lib/meta/connection-mode";
+import { CONNECTION_COLUMNS, connectionMode, presentConnection } from "@/lib/meta/connection-mode";
 import { readHydrationStatus } from "@/lib/meta/hydration-status";
 import { readSyncProgress, readSyncWindowSettings } from "@/lib/meta/synced-days";
 import { reportServerError } from "@/lib/monitoring/posthog-server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { readPendingRemoval } from "@/lib/zernio/binding";
 import { isZernioEnabled } from "@/lib/zernio/env";
-import { removePendingLogin } from "@/lib/zernio/removal";
 
 /**
  * POST /api/meta/connections (Owner/Admin)
- * Create or update the Meta ad account connection of a workspace and store
- * its access token in Supabase Vault (set_meta_token). The token is never
- * returned or logged; responses only say whether one is saved, plus the
- * account's `provider`, `mode` and `capabilities` (see connection-mode.ts).
- *
- * Body: { workspace_id, ad_account_id ("act_123" or "123"), display_name?,
- *         currency?, mode?, access_token?, token_expires_at? }
- * mode "csv_only": create an account without a token (or edit one that has
- *   none). It takes no token fields, and an account that already reaches Meta
- *   is a 409 `api_account_exists`, left untouched.
- * mode "api" or omitted: access_token is required when creating; optional
- *   when updating details. A token given for a CSV-only or "Connect Meta"
- *   account becomes its source and keeps its history.
- * 201 or 200 { connection, zernio_access_removed }: true or false when the
- *   token replaced the workspace's last "Connect Meta" account, so its Facebook
- *   login had to be removed (as in the disconnect route), else null.
+ * CSV only. API connections are managed through Connect Meta.
  *
  * GET /api/meta/connections?workspace_id=1 lists the workspace's connections,
  * each with `pending_hydration_count` (ads still missing metadata) and
@@ -43,7 +26,7 @@ import { removePendingLogin } from "@/lib/zernio/removal";
  */
 
 const bodySchema = z
-  .object({
+  .strictObject({
     workspace_id: z.coerce.number().int().positive(),
     ad_account_id: z
       .string()
@@ -57,17 +40,7 @@ const bodySchema = z
       .transform((v) => v.toUpperCase())
       .pipe(z.string().regex(/^[A-Z]{3}$/, "currency must be a 3-letter ISO code"))
       .optional(),
-    access_token: z.string().trim().min(20, "access_token looks too short").max(4096).optional(),
-    token_expires_at: z.iso.datetime({ offset: true }).optional(),
-    mode: z.enum(META_CONNECTION_MODES).optional(),
-  })
-  .superRefine((body, ctx) => {
-    if (body.mode !== "csv_only") return;
-    for (const field of ["access_token", "token_expires_at"] as const) {
-      if (body[field] !== undefined) {
-        ctx.addIssue({ code: "custom", path: [field], message: `${field} is not allowed for a CSV-only account` });
-      }
-    }
+    mode: z.literal("csv_only"),
   });
 
 export async function GET(request: NextRequest) {
@@ -126,8 +99,6 @@ export async function POST(request: NextRequest) {
 
   const manager = await requireManager({ supabase, userId: auth.userId, workspaceId: input.workspace_id });
   if (manager.kind === "error") return manager.response;
-  const paused = await requireActiveBilling({ supabase, workspaceId: input.workspace_id });
-  if (paused !== null) return paused;
 
   // Select first, then insert or update: `authenticated` only has column-level
   // INSERT/UPDATE grants here, which an upsert's ON CONFLICT clause can't use.
@@ -141,21 +112,15 @@ export async function POST(request: NextRequest) {
 
   if (existing !== null) {
     const savedMode = connectionMode(existing.provider);
-    if (input.mode === "csv_only" && savedMode === "api") {
+    if (savedMode === "api") {
       const source = existing.provider === "zernio" ? "is already connected to Meta" : "already has a saved access token";
       return apiError("conflict", `This ad account ${source}. You can import a CSV into it as it is.`, { reason: "api_account_exists" });
-    }
-    if (input.mode === "api" && savedMode === "csv_only" && input.access_token === undefined) {
-      return apiError("invalid_request", "access_token is required to use the Meta API with this account.");
     }
   }
 
   let connectionId: number;
   let created = false;
   if (existing === null) {
-    if (input.mode !== "csv_only" && input.access_token === undefined) {
-      return apiError("invalid_request", "access_token is required for a new connection.");
-    }
     const { data: inserted, error } = await supabase
       .from("meta_connections")
       .insert({
@@ -180,26 +145,10 @@ export async function POST(request: NextRequest) {
       ...(input.currency !== undefined && { currency: input.currency }),
     };
     if (Object.keys(changes).length > 0) {
-      const { error } = await supabase.from("meta_connections").update(changes).eq("id", connectionId);
+      const { error } = await supabase.from("meta_connections").update(changes).eq("id", connectionId).eq("provider", "csv_only");
       if (error) return apiError("server_error", "Could not update the connection.");
     }
   }
-
-  if (input.access_token !== undefined) {
-    const { error } = await supabase.rpc("set_meta_token", {
-      p_connection_id: connectionId,
-      p_token: input.access_token,
-      ...(input.token_expires_at !== undefined && { p_expires_at: input.token_expires_at }),
-    });
-    if (error) {
-      if (created) await supabase.from("meta_connections").delete().eq("id", connectionId);
-      return apiError("server_error", "Could not save the access token.");
-    }
-  }
-  const replacedZernio = input.access_token !== undefined && existing?.provider === "zernio";
-  const removed = replacedZernio
-    ? await removePendingLogin({ db: createAdminClient(), workspaceId: input.workspace_id, route: "/api/meta/connections" })
-    : null;
 
   const { data: saved, error: readError } = await supabase
     .from("meta_connections")
@@ -207,5 +156,8 @@ export async function POST(request: NextRequest) {
     .eq("id", connectionId)
     .single();
   if (readError) return apiError("server_error", "Saved, but could not read the connection back.");
-  return NextResponse.json({ connection: presentConnection(saved), zernio_access_removed: removed }, { status: created ? 201 : 200 });
+  if (saved.provider !== "csv_only") {
+    return apiError("conflict", "This account is already connected. You can import a CSV into it.", { reason: "api_account_exists" });
+  }
+  return NextResponse.json({ connection: presentConnection(saved), zernio_access_removed: null }, { status: created ? 201 : 200 });
 }

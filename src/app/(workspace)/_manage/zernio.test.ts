@@ -117,7 +117,7 @@ describe("Zernio Connect Meta helpers", () => {
       reconnect_mismatch: { text: "Disconnect first", reconnect: false },
       state_invalid: { text: "expired", reconnect: false },
       forbidden: { text: "permission", reconnect: false },
-      billing_required: { text: "paused", reconnect: false },
+      billing_required: { text: "Vayu Cloud", reconnect: false },
       reconnect_required: { text: "Reconnect", reconnect: true },
       unavailable: { text: "temporarily unavailable", reconnect: false },
       connect_failed: { text: "Could not finish", reconnect: false },
@@ -331,7 +331,7 @@ describe("Zernio Connect Meta UI", () => {
 
     const html = renderToStaticMarkup(createElement(Setup, { workspace: 7, base: "/api/workspaces/7" }));
     expect(html).toContain("Connect Meta account");
-    expect(html).toContain("Manual token");
+    expect(html).not.toMatch(/Manual token|access_token|token_expires_at/i);
     expect(html).toContain("Add CSV-only account");
     expect(html).toContain("Connected via Meta");
     expect(html).toContain("Disconnect");
@@ -343,10 +343,10 @@ describe("Zernio Connect Meta UI", () => {
       "Connected via Meta",
     );
     expect(connectionSourceLabel({ provider: "meta_token", mode: "api", has_token: true })).toBe(
-      "Token saved",
+      "Legacy Meta connection",
     );
     expect(connectionSourceLabel({ provider: "csv_only", mode: "csv_only", has_token: false })).toBe(
-      "No token",
+      "CSV import",
     );
   });
 
@@ -364,7 +364,7 @@ describe("Zernio Connect Meta UI", () => {
     expect(accountsPanel).toContain("Connect a Meta ad account");
     expect(accountsPanel.match(/Connect Meta account<\/button>/g)).toHaveLength(1);
     expect(accountsPanel.match(/Add CSV-only account<\/button>/g)).toHaveLength(1);
-    expect(accountsPanel).toContain("Paste a manual token instead");
+    expect(accountsPanel).not.toContain("Paste a manual token instead");
 
     vi.spyOn(shared, "useResource").mockReturnValue({
       data: { zernio_enabled: false, zernio_pending_removal: false, connections: [], settings: {} },

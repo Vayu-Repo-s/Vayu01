@@ -29,8 +29,8 @@ export async function POST(request: NextRequest) {
 
   const found = await findManageableConnection(auth.supabase, body.data.connection_id, body.data.workspace_id);
   if (found.kind === "error") return found.response;
-  const paused = await requireActiveBilling({ supabase: auth.supabase, workspaceId: found.connection.workspace_id });
-  if (paused !== null) return paused;
+  const denied = await requireActiveBilling({ supabase: auth.supabase, workspaceId: found.connection.workspace_id });
+  if (denied !== null) return denied;
   // Before the admin client or any provider call, so nothing changes.
   if (found.connection.mode === "csv_only") return apiError("unprocessable", CSV_ONLY_MESSAGE, { reason: "csv_only" });
   if (found.connection.provider === "zernio" && !isZernioEnabled()) return zernioDisabledResponse();

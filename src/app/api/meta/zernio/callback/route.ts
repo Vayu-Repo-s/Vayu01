@@ -45,8 +45,8 @@ async function finishLogin(request: NextRequest): Promise<string> {
   const { supabase, userId } = auth;
   const manager = await requireManager({ supabase, userId, workspaceId });
   if (manager.kind === "error") return zernioErrorPath("forbidden");
-  const paused = await requireActiveBilling({ supabase, workspaceId });
-  if (paused !== null) return paused.status === 402 ? zernioErrorPath("billing_required") : connectFailed("billing_check_failed");
+  const denied = await requireActiveBilling({ supabase, workspaceId });
+  if (denied !== null) return denied.status === 402 ? zernioErrorPath("billing_required") : connectFailed("billing_check_failed");
   const apiKey = getZernioApiKey();
   if (apiKey === null) return zernioErrorPath("unavailable");
 
