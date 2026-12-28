@@ -295,7 +295,7 @@ export function PlanCard({
           <div role="radiogroup" aria-label="Choose plan" className="space-y-2.5">
             <label
               className={cn(
-                "block cursor-pointer overflow-hidden rounded-[14px] border-[1.5px] bg-white transition-all",
+                "relative block cursor-pointer overflow-hidden rounded-[14px] border-[1.5px] bg-white transition-all focus-within:ring-2 focus-within:ring-[#FA4E1D] focus-within:ring-offset-1",
                 isCloudSelected
                   ? "border-[#141414] shadow-[0_0_0_1px_#141414]"
                   : "border-[#E6E4E0] hover:border-[#D5D3CF]",
@@ -307,7 +307,7 @@ export function PlanCard({
                 value="cloud"
                 checked={isCloudSelected}
                 onChange={() => setSelected("cloud")}
-                className="sr-only"
+                className="sr-only top-4 left-4"
               />
               <div className="flex items-start gap-2.5 px-3.5 py-3">
                 <span
@@ -352,7 +352,7 @@ export function PlanCard({
 
             <label
               className={cn(
-                "block cursor-pointer overflow-hidden rounded-[14px] border-[1.5px] bg-white transition-all",
+                "relative block cursor-pointer overflow-hidden rounded-[14px] border-[1.5px] bg-white transition-all focus-within:ring-2 focus-within:ring-[#FA4E1D] focus-within:ring-offset-1",
                 !isCloudSelected
                   ? "border-[#141414] shadow-[0_0_0_1px_#141414]"
                   : "border-[#E6E4E0] hover:border-[#D5D3CF]",
@@ -364,7 +364,7 @@ export function PlanCard({
                 value="free"
                 checked={!isCloudSelected}
                 onChange={() => setSelected("free")}
-                className="sr-only"
+                className="sr-only top-4 left-4"
               />
               <div className="flex items-start gap-2.5 px-3.5 py-3">
                 <span
